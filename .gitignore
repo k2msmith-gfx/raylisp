@@ -1,0 +1,4 @@
+.direnv/
+*.fasl
+*.lx64fsl
+/system-index.txt
