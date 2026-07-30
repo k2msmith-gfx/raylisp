@@ -17,6 +17,7 @@
                              (:file "aabb")
                              (:file "geometry")
                              (:file "sphere")
+                             (:file "plane")
                              (:file "shape"))))
   ;; `(asdf:test-system "raylisp")` is our `cargo test`: it loads and runs the
   ;; companion test system below.
@@ -35,6 +36,7 @@
                              (:file "test-ray")
                              (:file "test-aabb")
                              (:file "test-sphere")
+                             (:file "test-plane")
                              (:file "test-shape"))))
   ;; Run the whole suite and signal a non-zero exit / test failure to ASDF, so
   ;; `asdf:test-system` fails loudly when a test fails (like a red `cargo test`).

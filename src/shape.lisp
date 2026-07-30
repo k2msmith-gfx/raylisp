@@ -34,11 +34,21 @@
   (:documentation "A GEOMETRY placed in the world by an affine transform."))
 
 (defmethod initialize-instance :after ((s shape) &key)
-  (let ((m (shape-world-from-local s)))
+  (let* ((m (shape-world-from-local s))
+         (g (shape-geometry s)))
     (setf (slot-value s 'local-from-world) (mat4-inverse m)
           ;; Bounds computed once here rather than per query: a BVH build will
           ;; read every shape's bounds repeatedly without re-deriving them.
-          (slot-value s 'bounds) (aabb-transformed (local-bounds (shape-geometry s)) m))))
+          ;;
+          ;; An infinite geometry (e.g. a ground plane) stays infinite under any
+          ;; affine transform, so we take its local bounds as-is rather than
+          ;; mapping the corners: transforming an unbounded box would compute
+          ;; 0 * inf = NaN (and trap under SBCL).  Such shapes are kept out of
+          ;; the BVH and tested directly anyway, so a clean unbounded box here
+          ;; is both correct and construction-safe.
+          (slot-value s 'bounds) (if (is-infinite-p g)
+                                     (local-bounds g)
+                                     (aabb-transformed (local-bounds g) m)))))
 
 (defun make-shape (world-from-local geometry &optional material)
   "Place GEOMETRY into the world at WORLD-FROM-LOCAL (a mat4), with the given
@@ -83,3 +93,9 @@ RADIUS and translated to CENTER."
                         (mat4-from-scale (vec3 radius radius radius)))
               +sphere+
               material))
+
+(defun shape-plane (y &optional material)
+  "A horizontal ground plane at world height Y: the canonical +PLANE+ (which
+lives at y = 0, facing +Y) translated up or down to Y.  For non-horizontal
+planes (walls, etc.) drop to MAKE-SHAPE with a rotation."
+  (make-shape (mat4-from-translation (vec3 0.0f0 y 0.0f0)) +plane+ material))

@@ -82,6 +82,7 @@ src/ray.lisp       ray: origin + direction, ray-at, ray-transform, print-object
 src/aabb.lisp      axis-aligned bounding box (corners, transform, slab hit)
 src/geometry.lisp  the Geometry protocol (CLOS generics) + hit/local-hit records
 src/sphere.lisp    canonical unit sphere (intersect/occlude/bounds)
+src/plane.lisp     canonical infinite xz-plane (the first unbounded geometry)
 src/shape.lisp     places a Geometry in the world by an affine transform
 tests/             FiveAM suites (one file per source module)
 ```

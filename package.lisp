@@ -24,7 +24,9 @@
            #:hit #:hit-tt #:hit-point #:hit-normal #:hit-material
            ;; sphere
            #:sphere #:+sphere+
+           ;; plane
+           #:plane #:+plane+
            ;; shape
            #:shape #:make-shape #:shape-world-from-local #:shape-local-from-world
            #:shape-bounds #:shape-geometry #:shape-material #:shape-infinite-p
-           #:shape-intersect #:shape-occluded #:shape-sphere))
+           #:shape-intersect #:shape-occluded #:shape-sphere #:shape-plane))
