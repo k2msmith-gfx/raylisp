@@ -16,6 +16,7 @@
         # loadable via (asdf:load-system ...) or (require ...) in the REPL.
         sbcl' = pkgs.sbcl.withPackages (ps: with ps; [
           alexandria
+          fiveam      # test framework (the `cargo test` analog lives in tests/)
         ]);
       in {
         devShells.default = pkgs.mkShell {

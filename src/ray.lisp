@@ -1,0 +1,36 @@
+;;;; src/ray.lisp
+;;;;
+;;;; A ray: a half-line P(t) = origin + t * direction.  Mirrors the Rust Ray in
+;;;; ~/devel/ray/src/ray.rs — constructor, origin/direction readers, RAY-AT
+;;;; (the Rust `eval`), a printed representation (the Rust `Display`), and, in a
+;;;; following increment, RAY-TRANSFORM (the Rust `transform`, which needs mat4).
+;;;;
+;;;;   (ray-at (ray (vec3 0.0 0.0 0.0) (vec3 1.0 0.0 0.0)) 2.0)
+;;;;     => #S(VEC3 :X 2.0 :Y 0.0 :Z 0.0)
+
+(in-package #:raylisp)
+
+(declaim (inline ray ray-at))
+
+(defstruct (ray (:constructor ray (origin direction))
+                (:conc-name ray-))
+  (origin    (vec3 0.0f0 0.0f0 0.0f0) :type vec3)
+  (direction (vec3 0.0f0 0.0f0 0.0f0) :type vec3))
+
+(defun ray-at (r tt)
+  "The point at parameter TT along ray R: origin + tt * direction.
+
+The direction is NOT normalized, so TT is a scale factor along the stored
+direction, not a geometric distance (matching the Rust `Ray::eval`)."
+  (declare (type ray r) (type single-float tt))
+  (v+ (ray-origin r) (v* (ray-direction r) tt)))
+
+;; The Rust `impl Display for Ray`.  Kept as an unreadable object so slot values
+;; still show for inspection (the `#<...>` form is CL's idiom for this).
+(defmethod print-object ((r ray) stream)
+  (print-unreadable-object (r stream :type t)
+    (let ((o (ray-origin r))
+          (d (ray-direction r)))
+      (format stream "origin: (~a ~a ~a) direction: (~a ~a ~a)"
+              (vec3-x o) (vec3-y o) (vec3-z o)
+              (vec3-x d) (vec3-y d) (vec3-z d)))))

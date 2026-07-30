@@ -42,15 +42,40 @@ Then, at the REPL:
 ```lisp
 (asdf:load-system "raylisp")
 (in-package :raylisp)
-(normalize (vec3 1d0 2d0 2d0))
+(normalize (vec3 1.0 2.0 2.0))
+```
+
+Numbers are **single-float** (`f32`), to stay apples-to-apples with the Rust /
+glam `Vec3<f32>` implementation this project is benchmarked against.
+
+## Testing
+
+Tests use [FiveAM](https://github.com/lispci/fiveam), structured like the Rust
+project's per-file `#[cfg(test)] mod tests`: a root suite `RAYLISP` with one
+child suite per source module. The `cargo test` analog is `asdf:test-system`:
+
+```sh
+# From a shell (fails with non-zero status on any red test):
+sbcl --non-interactive \
+     --eval '(require :asdf)' \
+     --eval '(asdf:test-system "raylisp")'
+```
+
+Interactively from Sly:
+
+```lisp
+(raylisp/test:run-tests)            ; whole suite
+(fiveam:run! 'raylisp/test::vec3)   ; just one module
 ```
 
 ## Layout
 
 ```
-flake.nix        Nix dev shell (SBCL + deps)
-.envrc           direnv: use flake
-raylisp.asd      ASDF system definition
-package.lisp     the RAYLISP package
-src/vec3.lisp    double-float 3-vector (the seed)
+flake.nix          Nix dev shell (SBCL + alexandria + fiveam)
+.envrc             direnv: use flake
+raylisp.asd        ASDF systems: raylisp + raylisp/test
+package.lisp       the RAYLISP package
+src/vec3.lisp      single-float 3-vector (the seed)
+src/ray.lisp       ray: origin + direction, ray-at, print-object
+tests/             FiveAM suites (one file per source module)
 ```

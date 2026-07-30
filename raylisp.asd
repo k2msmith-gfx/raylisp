@@ -10,4 +10,24 @@
   :components ((:file "package")
                (:module "src"
                 :serial t
-                :components ((:file "vec3")))))
+                :components ((:file "vec3")
+                             (:file "ray"))))
+  ;; `(asdf:test-system "raylisp")` is our `cargo test`: it loads and runs the
+  ;; companion test system below.
+  :in-order-to ((test-op (test-op "raylisp/test"))))
+
+(asdf:defsystem "raylisp/test"
+  :description "FiveAM tests for raylisp — one suite per source module."
+  :depends-on ("raylisp" "fiveam")
+  :serial t
+  :components ((:module "tests"
+                :serial t
+                :components ((:file "package")
+                             (:file "test-vec3")
+                             (:file "test-ray"))))
+  ;; Run the whole suite and signal a non-zero exit / test failure to ASDF, so
+  ;; `asdf:test-system` fails loudly when a test fails (like a red `cargo test`).
+  :perform (test-op (op c)
+             (unless (uiop:symbol-call :fiveam :run!
+                       (uiop:find-symbol* :raylisp :raylisp/test))
+               (error "raylisp test suite failed"))))

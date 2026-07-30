@@ -1,11 +1,12 @@
 ;;;; src/vec3.lisp
 ;;;;
-;;;; A minimal double-float 3-vector — the seed of the raytracer.  Load the
-;;;; system and poke at it from the Sly REPL:
+;;;; A minimal single-float 3-vector — the seed of the raytracer.  SINGLE-float
+;;;; (not double) to stay apples-to-apples with the Rust/glam Vec3<f32> we are
+;;;; benchmarking against.  Load the system and poke at it from the Sly REPL:
 ;;;;
 ;;;;   (asdf:load-system "raylisp")
 ;;;;   (in-package :raylisp)
-;;;;   (normalize (vec3 1d0 2d0 2d0))   ; => #S(VEC3 :X 0.33.. :Y 0.66.. :Z 0.66..)
+;;;;   (normalize (vec3 1.0 2.0 2.0))   ; => #S(VEC3 :X 0.33.. :Y 0.66.. :Z 0.66..)
 
 (in-package #:raylisp)
 
@@ -13,9 +14,9 @@
 
 (defstruct (vec3 (:constructor vec3 (x y z))
                  (:conc-name vec3-))
-  (x 0d0 :type double-float)
-  (y 0d0 :type double-float)
-  (z 0d0 :type double-float))
+  (x 0.0f0 :type single-float)
+  (y 0.0f0 :type single-float)
+  (z 0.0f0 :type single-float))
 
 (defun v+ (a b)
   "Component-wise sum of vectors A and B."
@@ -31,7 +32,7 @@
 
 (defun v* (a s)
   "Scale vector A by scalar S."
-  (declare (type double-float s))
+  (declare (type single-float s))
   (vec3 (* (vec3-x a) s)
         (* (vec3-y a) s)
         (* (vec3-z a) s)))
@@ -58,4 +59,4 @@
 
 (defun normalize (a)
   "Unit vector in the direction of A."
-  (v* a (/ 1d0 (vec-length a))))
+  (v* a (/ 1.0f0 (vec-length a))))
