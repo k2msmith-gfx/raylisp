@@ -11,6 +11,7 @@
                (:module "src"
                 :serial t
                 :components ((:file "vec3")
+                             (:file "mat4")
                              (:file "ray"))))
   ;; `(asdf:test-system "raylisp")` is our `cargo test`: it loads and runs the
   ;; companion test system below.
@@ -24,6 +25,7 @@
                 :serial t
                 :components ((:file "package")
                              (:file "test-vec3")
+                             (:file "test-mat4")
                              (:file "test-ray"))))
   ;; Run the whole suite and signal a non-zero exit / test failure to ASDF, so
   ;; `asdf:test-system` fails loudly when a test fails (like a red `cargo test`).

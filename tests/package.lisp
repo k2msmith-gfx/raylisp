@@ -36,3 +36,8 @@
   (and (~= (vec3-x a) (vec3-x b) eps)
        (~= (vec3-y a) (vec3-y b) eps)
        (~= (vec3-z a) (vec3-z b) eps)))
+
+(defun mat~= (a b &optional (eps +eps+))
+  "True when mat4s A and B agree element-wise to within EPS."
+  (loop for i below 4 always
+        (loop for j below 4 always (~= (mref a i j) (mref b i j) eps))))

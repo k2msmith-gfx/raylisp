@@ -25,6 +25,16 @@ direction, not a geometric distance (matching the Rust `Ray::eval`)."
   (declare (type ray r) (type single-float tt))
   (v+ (ray-origin r) (v* (ray-direction r) tt)))
 
+(defun ray-transform (r m)
+  "Transform ray R by matrix M: origin as a point (w=1), direction as a vector
+(w=0).  The direction is intentionally NOT re-normalized, so that a hit found in
+the transformed frame at parameter TT maps to the same point as (ray-at R TT) in
+the original frame — the invariant shapes rely on to intersect in local space
+(matching the Rust `Ray::transform`)."
+  (declare (type ray r) (type mat4 m))
+  (ray (transform-point m (ray-origin r))
+       (transform-vector m (ray-direction r))))
+
 ;; The Rust `impl Display for Ray`.  Kept as an unreadable object so slot values
 ;; still show for inspection (the `#<...>` form is CL's idiom for this).
 (defmethod print-object ((r ray) stream)

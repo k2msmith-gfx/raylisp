@@ -1,0 +1,117 @@
+;;;; src/mat4.lisp
+;;;;
+;;;; A 4x4 single-float matrix — just enough to transform rays.  Mirrors the
+;;;; subset of glam::Mat4 that ~/devel/ray uses: identity, from-translation,
+;;;; from-scale, multiply, inverse, and point/vector transforms.  Rotation
+;;;; (quaternions) is a later increment.
+;;;;
+;;;; Storage is a flat ROW-MAJOR array: element (row i, col j) lives at
+;;;; index (+ (* 4 i) j).  transform-point/-vector compute M * [x y z w]^T.
+
+(in-package #:raylisp)
+
+(deftype mat4-store () '(simple-array single-float (16)))
+
+(declaim (inline %mat4 mref transform-point transform-vector))
+
+(defstruct (mat4 (:constructor %mat4 (data))
+                 (:conc-name mat4-))
+  (data (make-array 16 :element-type 'single-float :initial-element 0.0f0)
+        :type mat4-store))
+
+(declaim (ftype (function (mat4 (integer 0 3) (integer 0 3)) single-float) mref))
+(defun mref (m i j)
+  "Element at row I, column J of matrix M."
+  (aref (mat4-data m) (+ (* 4 i) j)))
+
+(defun mat4 (&rest rows)
+  "Build a matrix from 16 values given in row-major reading order."
+  (declare (dynamic-extent rows))
+  (let ((data (make-array 16 :element-type 'single-float)))
+    (loop for k below 16 for v in rows
+          do (setf (aref data k) (coerce v 'single-float)))
+    (%mat4 data)))
+
+(defun mat4-identity ()
+  "The 4x4 identity matrix."
+  (mat4 1 0 0 0
+        0 1 0 0
+        0 0 1 0
+        0 0 0 1))
+
+(defun mat4-from-translation (v)
+  "Affine matrix that translates points by vec3 V."
+  (mat4 1 0 0 (vec3-x v)
+        0 1 0 (vec3-y v)
+        0 0 1 (vec3-z v)
+        0 0 0 1))
+
+(defun mat4-from-scale (v)
+  "Affine matrix that scales by vec3 V along each axis."
+  (mat4 (vec3-x v) 0 0 0
+        0 (vec3-y v) 0 0
+        0 0 (vec3-z v) 0
+        0 0 0 1))
+
+(defun mat4-mul (a b)
+  "Matrix product A*B."
+  (let ((out (make-array 16 :element-type 'single-float)))
+    (dotimes (i 4)
+      (dotimes (j 4)
+        (setf (aref out (+ (* 4 i) j))
+              (+ (* (mref a i 0) (mref b 0 j))
+                 (* (mref a i 1) (mref b 1 j))
+                 (* (mref a i 2) (mref b 2 j))
+                 (* (mref a i 3) (mref b 3 j))))))
+    (%mat4 out)))
+
+(defun mat4-inverse (m)
+  "Inverse of M via Gauss-Jordan elimination with partial pivoting.
+
+The elimination runs in double-float for numerical headroom and the result is
+returned as a single-float matrix.  Signals an error if M is singular."
+  (let ((a (make-array '(4 8) :element-type 'double-float :initial-element 0d0)))
+    ;; [ M | I ]
+    (dotimes (i 4)
+      (dotimes (j 4)
+        (setf (aref a i j) (coerce (mref m i j) 'double-float)))
+      (setf (aref a i (+ 4 i)) 1d0))
+    ;; Forward elimination with partial pivot.
+    (dotimes (col 4)
+      (let ((pivot col))
+        (loop for r from (1+ col) below 4
+              when (> (abs (aref a r col)) (abs (aref a pivot col)))
+                do (setf pivot r))
+        (when (< (abs (aref a pivot col)) 1d-12)
+          (error "mat4-inverse: matrix is singular"))
+        (unless (= pivot col)
+          (dotimes (j 8) (rotatef (aref a col j) (aref a pivot j))))
+        (let ((d (aref a col col)))
+          (dotimes (j 8) (setf (aref a col j) (/ (aref a col j) d))))
+        (dotimes (r 4)
+          (unless (= r col)
+            (let ((f (aref a r col)))
+              (dotimes (j 8)
+                (decf (aref a r j) (* f (aref a col j)))))))))
+    ;; Right half is M^-1.
+    (let ((out (make-array 16 :element-type 'single-float)))
+      (dotimes (i 4)
+        (dotimes (j 4)
+          (setf (aref out (+ (* 4 i) j)) (coerce (aref a i (+ 4 j)) 'single-float))))
+      (%mat4 out))))
+
+(defun transform-point (m v)
+  "Transform vec3 V as a point (w = 1) by matrix M."
+  (declare (type mat4 m) (type vec3 v))
+  (let ((x (vec3-x v)) (y (vec3-y v)) (z (vec3-z v)))
+    (vec3 (+ (* (mref m 0 0) x) (* (mref m 0 1) y) (* (mref m 0 2) z) (mref m 0 3))
+          (+ (* (mref m 1 0) x) (* (mref m 1 1) y) (* (mref m 1 2) z) (mref m 1 3))
+          (+ (* (mref m 2 0) x) (* (mref m 2 1) y) (* (mref m 2 2) z) (mref m 2 3)))))
+
+(defun transform-vector (m v)
+  "Transform vec3 V as a direction (w = 0) by matrix M — ignores translation."
+  (declare (type mat4 m) (type vec3 v))
+  (let ((x (vec3-x v)) (y (vec3-y v)) (z (vec3-z v)))
+    (vec3 (+ (* (mref m 0 0) x) (* (mref m 0 1) y) (* (mref m 0 2) z))
+          (+ (* (mref m 1 0) x) (* (mref m 1 1) y) (* (mref m 1 2) z))
+          (+ (* (mref m 2 0) x) (* (mref m 2 1) y) (* (mref m 2 2) z)))))
