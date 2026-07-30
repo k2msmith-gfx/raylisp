@@ -4,7 +4,7 @@
   (:use #:cl)
   (:export #:vec3 #:vec3-x #:vec3-y #:vec3-z
            #:v+ #:v- #:v* #:dot #:cross
-           #:length-squared #:vec-length #:normalize
+           #:length-squared #:vec-length #:normalize #:normalize-or-zero
            ;; quat
            #:quat #:quat-x #:quat-y #:quat-z #:quat-w #:quat-from-axis-angle
            ;; mat4
@@ -29,4 +29,12 @@
            ;; shape
            #:shape #:make-shape #:shape-world-from-local #:shape-local-from-world
            #:shape-bounds #:shape-geometry #:shape-material #:shape-infinite-p
-           #:shape-intersect #:shape-occluded #:shape-sphere #:shape-plane))
+           #:shape-intersect #:shape-occluded #:shape-sphere #:shape-plane
+           ;; color
+           #:color #:+black+
+           ;; camera
+           #:camera #:camera-origin #:camera-ray #:camera-default-at-origin
+           ;; film
+           #:film #:film-width #:film-height #:film-aspect
+           #:film-pixel #:film-set-pixel #:film-clear #:film-pixels
+           #:film-to-ppm #:film-save-ppm))

@@ -60,3 +60,13 @@
 (defun normalize (a)
   "Unit vector in the direction of A."
   (v* a (/ 1.0f0 (vec-length a))))
+
+(defun normalize-or-zero (a)
+  "Unit vector in the direction of A, or the zero vector when A is (near) zero
+length — the glam Vec3::normalize_or_zero analog.  Avoids the divide-by-zero /
+NaN that NORMALIZE would produce on a degenerate vector (e.g. a camera basis
+built from a zero look direction)."
+  (let ((len (vec-length a)))
+    (if (< len 1e-30)
+        (vec3 0.0f0 0.0f0 0.0f0)
+        (v* a (/ 1.0f0 len)))))

@@ -84,5 +84,8 @@ src/geometry.lisp  the Geometry protocol (CLOS generics) + hit/local-hit records
 src/sphere.lisp    canonical unit sphere (intersect/occlude/bounds)
 src/plane.lisp     canonical infinite xz-plane (the first unbounded geometry)
 src/shape.lisp     places a Geometry in the world by an affine transform
+src/color.lisp     Color = Vec3 alias (linear RGB) + +black+
+src/camera.lisp    pinhole camera: viewport ray generation
+src/film.lisp      image buffer + binary PPM (P6) file output
 tests/             FiveAM suites (one file per source module)
 ```
