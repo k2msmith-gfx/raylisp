@@ -5,8 +5,9 @@
 ;;;; from-scale, multiply, inverse, and point/vector transforms.  Rotation
 ;;;; (quaternions) is a later increment.
 ;;;;
-;;;; Storage is a flat ROW-MAJOR array: element (row i, col j) lives at
-;;;; index (+ (* 4 i) j).  transform-point/-vector compute M * [x y z w]^T.
+;;;; Storage is a flat COLUMN-MAJOR array, matching glam::Mat4: element
+;;;; (row i, col j) lives at index (+ i (* 4 j)), i.e. the four columns are
+;;;; contiguous.  transform-point/-vector compute M * [x y z w]^T.
 
 (in-package #:raylisp)
 
@@ -21,15 +22,20 @@
 
 (declaim (ftype (function (mat4 (integer 0 3) (integer 0 3)) single-float) mref))
 (defun mref (m i j)
-  "Element at row I, column J of matrix M."
-  (aref (mat4-data m) (+ (* 4 i) j)))
+  "Element at row I, column J of matrix M (column-major storage)."
+  (aref (mat4-data m) (+ i (* 4 j))))
 
 (defun mat4 (&rest rows)
-  "Build a matrix from 16 values given in row-major reading order."
+  "Build a matrix from 16 values given in row-major READING order (natural on
+the page); they are stored column-major internally to match glam."
   (declare (dynamic-extent rows))
-  (let ((data (make-array 16 :element-type 'single-float)))
-    (loop for k below 16 for v in rows
-          do (setf (aref data k) (coerce v 'single-float)))
+  (let ((data (make-array 16 :element-type 'single-float))
+        (rv (coerce rows 'vector)))
+    (dotimes (i 4)
+      (dotimes (j 4)
+        ;; reading order is row-major: the (i,j) element is the (4i+j)-th arg.
+        (setf (aref data (+ i (* 4 j)))
+              (coerce (aref rv (+ (* 4 i) j)) 'single-float))))
     (%mat4 data)))
 
 (defun mat4-identity ()
@@ -58,7 +64,7 @@
   (let ((out (make-array 16 :element-type 'single-float)))
     (dotimes (i 4)
       (dotimes (j 4)
-        (setf (aref out (+ (* 4 i) j))
+        (setf (aref out (+ i (* 4 j)))          ; column-major (row i, col j)
               (+ (* (mref a i 0) (mref b 0 j))
                  (* (mref a i 1) (mref b 1 j))
                  (* (mref a i 2) (mref b 2 j))
@@ -97,7 +103,8 @@ returned as a single-float matrix.  Signals an error if M is singular."
     (let ((out (make-array 16 :element-type 'single-float)))
       (dotimes (i 4)
         (dotimes (j 4)
-          (setf (aref out (+ (* 4 i) j)) (coerce (aref a i (+ 4 j)) 'single-float))))
+          (setf (aref out (+ i (* 4 j)))       ; column-major (row i, col j)
+                (coerce (aref a i (+ 4 j)) 'single-float))))
       (%mat4 out))))
 
 (defun transform-point (m v)
