@@ -1,7 +1,6 @@
 ;;;; tests/test-ray.lisp — unit tests for the ray module.
 ;;;;
-;;;; Mirrors ~/devel/ray/src/ray.rs.  The rotation transform test (quaternions)
-;;;; lands with mat4 rotation in a later increment.
+;;;; Mirrors ~/devel/ray/src/ray.rs.
 
 (in-package #:raylisp/test)
 
@@ -68,3 +67,15 @@
          (local-point (ray-at local-ray tt))
          (world-check (transform-point world-from-local local-point)))
     (is (vec~= world-point world-check))))
+
+(test transform-rotate
+  "Rotate -45° about Z, then translate by (5,5,0).  The origin lands at the
+   translation; the x-direction rotates to (√2/2, -√2/2, 0).
+   (Rust: check_rotate.)"
+  (let* ((q         (quat-from-axis-angle (vec3 0.0 0.0 1.0) (deg -45.0)))
+         (translate (mat4-from-translation (vec3 5.0 5.0 0.0)))
+         (rotate    (mat4-from-quat q))
+         (r         (ray-transform (ray (vec3 0.0 0.0 0.0) (vec3 1.0 0.0 0.0))
+                                   (mat4-mul translate rotate))))
+    (is (vec~= (vec3 5.0 5.0 0.0) (ray-origin r)))
+    (is (vec~= (vec3 0.7071067 -0.7071068 0.0) (ray-direction r)))))

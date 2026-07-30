@@ -41,3 +41,7 @@
   "True when mat4s A and B agree element-wise to within EPS."
   (loop for i below 4 always
         (loop for j below 4 always (~= (mref a i j) (mref b i j) eps))))
+
+(defun deg (d)
+  "D degrees in radians, as a single-float."
+  (coerce (* d (/ pi 180)) 'single-float))

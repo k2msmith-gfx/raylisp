@@ -76,6 +76,8 @@ flake.nix          Nix dev shell (SBCL + alexandria + fiveam)
 raylisp.asd        ASDF systems: raylisp + raylisp/test
 package.lisp       the RAYLISP package
 src/vec3.lisp      single-float 3-vector (the seed)
-src/ray.lisp       ray: origin + direction, ray-at, print-object
+src/quat.lisp      quaternion: from-axis-angle
+src/mat4.lisp      column-major 4x4 matrix (translate/scale/quat, inverse)
+src/ray.lisp       ray: origin + direction, ray-at, ray-transform, print-object
 tests/             FiveAM suites (one file per source module)
 ```

@@ -11,6 +11,7 @@
                (:module "src"
                 :serial t
                 :components ((:file "vec3")
+                             (:file "quat")
                              (:file "mat4")
                              (:file "ray"))))
   ;; `(asdf:test-system "raylisp")` is our `cargo test`: it loads and runs the
@@ -25,6 +26,7 @@
                 :serial t
                 :components ((:file "package")
                              (:file "test-vec3")
+                             (:file "test-quat")
                              (:file "test-mat4")
                              (:file "test-ray"))))
   ;; Run the whole suite and signal a non-zero exit / test failure to ASDF, so

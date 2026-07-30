@@ -59,6 +59,17 @@ the page); they are stored column-major internally to match glam."
         0 0 (vec3-z v) 0
         0 0 0 1))
 
+(defun mat4-from-quat (q)
+  "Rotation matrix for unit quaternion Q — the glam Mat4::from_quat analog."
+  (let ((x (quat-x q)) (y (quat-y q)) (z (quat-z q)) (w (quat-w q)))
+    (let ((xx (* x x)) (yy (* y y)) (zz (* z z))
+          (xy (* x y)) (xz (* x z)) (yz (* y z))
+          (wx (* w x)) (wy (* w y)) (wz (* w z)))
+      (mat4 (- 1.0 (* 2.0 (+ yy zz))) (* 2.0 (- xy wz))         (* 2.0 (+ xz wy))         0.0
+            (* 2.0 (+ xy wz))         (- 1.0 (* 2.0 (+ xx zz))) (* 2.0 (- yz wx))         0.0
+            (* 2.0 (- xz wy))         (* 2.0 (+ yz wx))         (- 1.0 (* 2.0 (+ xx yy))) 0.0
+            0.0                       0.0                       0.0                       1.0))))
+
 (defun mat4-mul (a b)
   "Matrix product A*B."
   (let ((out (make-array 16 :element-type 'single-float)))
