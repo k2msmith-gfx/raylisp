@@ -13,7 +13,11 @@
                 :components ((:file "vec3")
                              (:file "quat")
                              (:file "mat4")
-                             (:file "ray"))))
+                             (:file "ray")
+                             (:file "aabb")
+                             (:file "geometry")
+                             (:file "sphere")
+                             (:file "shape"))))
   ;; `(asdf:test-system "raylisp")` is our `cargo test`: it loads and runs the
   ;; companion test system below.
   :in-order-to ((test-op (test-op "raylisp/test"))))
@@ -28,7 +32,10 @@
                              (:file "test-vec3")
                              (:file "test-quat")
                              (:file "test-mat4")
-                             (:file "test-ray"))))
+                             (:file "test-ray")
+                             (:file "test-aabb")
+                             (:file "test-sphere")
+                             (:file "test-shape"))))
   ;; Run the whole suite and signal a non-zero exit / test failure to ASDF, so
   ;; `asdf:test-system` fails loudly when a test fails (like a red `cargo test`).
   :perform (test-op (op c)

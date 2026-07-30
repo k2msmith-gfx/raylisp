@@ -10,6 +10,21 @@
            ;; mat4
            #:mat4 #:mref #:mat4-identity #:mat4-from-translation
            #:mat4-from-scale #:mat4-from-quat #:mat4-mul #:mat4-inverse
-           #:transform-point #:transform-vector
+           #:transform-point #:transform-vector #:transform-normal
            ;; ray
-           #:ray #:ray-origin #:ray-direction #:ray-at #:ray-transform))
+           #:ray #:ray-origin #:ray-direction #:ray-at #:ray-transform
+           ;; aabb
+           #:aabb #:aabb-min #:aabb-max #:aabb-empty #:aabb-contains
+           #:aabb-corners #:aabb-from-points #:aabb-transformed #:aabb-union
+           #:aabb-centroid #:aabb-surface-area #:aabb-hit
+           ;; geometry protocol + hit records
+           #:geometry #:intersect-local #:occluded-local #:local-bounds
+           #:is-infinite-p
+           #:local-hit #:local-hit-tt #:local-hit-point #:local-hit-normal
+           #:hit #:hit-tt #:hit-point #:hit-normal #:hit-material
+           ;; sphere
+           #:sphere #:+sphere+
+           ;; shape
+           #:shape #:make-shape #:shape-world-from-local #:shape-local-from-world
+           #:shape-bounds #:shape-geometry #:shape-material #:shape-infinite-p
+           #:shape-intersect #:shape-occluded #:shape-sphere))

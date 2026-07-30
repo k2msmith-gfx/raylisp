@@ -133,3 +133,21 @@ returned as a single-float matrix.  Signals an error if M is singular."
     (vec3 (+ (* (mref m 0 0) x) (* (mref m 0 1) y) (* (mref m 0 2) z))
           (+ (* (mref m 1 0) x) (* (mref m 1 1) y) (* (mref m 1 2) z))
           (+ (* (mref m 2 0) x) (* (mref m 2 1) y) (* (mref m 2 2) z)))))
+
+(defun transform-normal (local-from-world v)
+  "Transform surface normal V from local to world space, given the shape's
+LOCAL-FROM-WORLD matrix (i.e. M^-1 for its world transform M).
+
+Normals need the inverse-transpose of the transform's linear part, not the
+transform itself, so they stay perpendicular to the surface under non-uniform
+scale or shear.  Since LOCAL-FROM-WORLD is already M^-1, that inverse-transpose
+is just the transpose of its upper-left 3x3 block — applied here directly,
+without materializing a separate matrix.  The result is NOT normalized (callers
+that need a unit normal do that themselves)."
+  (declare (type mat4 local-from-world) (type vec3 v))
+  (let ((m local-from-world)
+        (x (vec3-x v)) (y (vec3-y v)) (z (vec3-z v)))
+    ;; Transpose of the 3x3: MREF's column index becomes the output row.
+    (vec3 (+ (* (mref m 0 0) x) (* (mref m 1 0) y) (* (mref m 2 0) z))
+          (+ (* (mref m 0 1) x) (* (mref m 1 1) y) (* (mref m 2 1) z))
+          (+ (* (mref m 0 2) x) (* (mref m 1 2) y) (* (mref m 2 2) z)))))

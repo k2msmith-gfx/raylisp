@@ -45,3 +45,11 @@
 (defun deg (d)
   "D degrees in radians, as a single-float."
   (coerce (* d (/ pi 180)) 'single-float))
+
+;;; --- IEEE infinities (the Rust f32::INFINITY / NEG_INFINITY) --------------
+
+(defparameter +inf+ sb-ext:single-float-positive-infinity
+  "Single-float +infinity — the Rust `f32::INFINITY` used as an open t_max.")
+
+(defparameter +ninf+ sb-ext:single-float-negative-infinity
+  "Single-float -infinity — the Rust `f32::NEG_INFINITY`.")

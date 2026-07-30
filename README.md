@@ -77,7 +77,11 @@ raylisp.asd        ASDF systems: raylisp + raylisp/test
 package.lisp       the RAYLISP package
 src/vec3.lisp      single-float 3-vector (the seed)
 src/quat.lisp      quaternion: from-axis-angle
-src/mat4.lisp      column-major 4x4 matrix (translate/scale/quat, inverse)
+src/mat4.lisp      column-major 4x4 matrix (translate/scale/quat, inverse, normal)
 src/ray.lisp       ray: origin + direction, ray-at, ray-transform, print-object
+src/aabb.lisp      axis-aligned bounding box (corners, transform, slab hit)
+src/geometry.lisp  the Geometry protocol (CLOS generics) + hit/local-hit records
+src/sphere.lisp    canonical unit sphere (intersect/occlude/bounds)
+src/shape.lisp     places a Geometry in the world by an affine transform
 tests/             FiveAM suites (one file per source module)
 ```

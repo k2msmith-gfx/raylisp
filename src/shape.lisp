@@ -1,0 +1,85 @@
+;;;; src/shape.lisp
+;;;;
+;;;; Scene-object plumbing: places a canonical GEOMETRY into the world by an
+;;;; affine transform.  Mirrors the `Shape` half of ~/devel/ray/src/shape.rs.
+;;;;
+;;;; The primitives (SPHERE, ...) only ever do intersection math in their own
+;;;; local frame.  SHAPE owns the transform and does the frame-shuffling:
+;;;;
+;;;;   1. pull the incoming world-space ray down into local space,
+;;;;   2. ask the GEOMETRY for a hit there, then
+;;;;   3. lift the resulting LOCAL-HIT back up to world space.
+;;;;
+;;;; This keeps each primitive's math tiny and makes non-uniform scale, shear,
+;;;; and instancing essentially free.
+;;;;
+;;;; Two matrix views of the transform are cached at construction:
+;;;;   WORLD-FROM-LOCAL  M      — local points/normals up to world space.
+;;;;   LOCAL-FROM-WORLD  M^-1   — world rays down to local space.
+;;;; The normal transform (the inverse-transpose (M^-1)^T) isn't stored as a
+;;;; third matrix; TRANSFORM-NORMAL derives it on the fly from LOCAL-FROM-WORLD.
+
+(in-package #:raylisp)
+
+(defclass shape ()
+  ((world-from-local :initarg :world-from-local :type mat4
+                     :reader shape-world-from-local)
+   ;; Derived once in INITIALIZE-INSTANCE — a SHAPE never moves after
+   ;; construction, so its inverse and world-space bounds are fixed.
+   (local-from-world :type mat4  :reader shape-local-from-world)
+   (bounds           :type aabb  :reader shape-bounds)
+   (geometry         :initarg :geometry :reader shape-geometry)
+   ;; Opaque placeholder — a real MATERIAL is a later increment.
+   (material         :initarg :material :initform nil :reader shape-material))
+  (:documentation "A GEOMETRY placed in the world by an affine transform."))
+
+(defmethod initialize-instance :after ((s shape) &key)
+  (let ((m (shape-world-from-local s)))
+    (setf (slot-value s 'local-from-world) (mat4-inverse m)
+          ;; Bounds computed once here rather than per query: a BVH build will
+          ;; read every shape's bounds repeatedly without re-deriving them.
+          (slot-value s 'bounds) (aabb-transformed (local-bounds (shape-geometry s)) m))))
+
+(defun make-shape (world-from-local geometry &optional material)
+  "Place GEOMETRY into the world at WORLD-FROM-LOCAL (a mat4), with the given
+opaque MATERIAL.  The Common Lisp analog of `Shape::new`."
+  (make-instance 'shape :world-from-local world-from-local
+                        :geometry geometry
+                        :material material))
+
+(defun shape-infinite-p (s)
+  "True when S's geometry is unbounded (e.g. an infinite plane), so it should
+be tested directly rather than placed in a BVH."
+  (is-infinite-p (shape-geometry s)))
+
+(defun shape-intersect (s ray)
+  "Intersect world-space RAY with shape S, returning a world-space HIT, or NIL
+on a miss.  Ray down to local space, intersect, lift the hit back up."
+  (let* ((local-ray (ray-transform ray (shape-local-from-world s)))
+         (lh (intersect-local (shape-geometry s) local-ray)))
+    (when lh
+      (hit (local-hit-tt lh)
+           (transform-point (shape-world-from-local s) (local-hit-point lh))
+           (normalize (transform-normal (shape-local-from-world s)
+                                        (local-hit-normal lh)))
+           (shape-material s)))))
+
+(defun shape-occluded (s ray t-min t-max)
+  "Any-hit query against shape S over the parameter range (T-MIN, T-MAX).
+T-MIN/T-MAX are in the world ray's parameterization; they pass through to the
+local query unchanged because RAY-TRANSFORM preserves the t parameter."
+  (occluded-local (shape-geometry s)
+                  (ray-transform ray (shape-local-from-world s))
+                  t-min t-max))
+
+;;; --- convenience constructors ---------------------------------------------
+;;; The common "position + uniform scale" placements, so call sites don't have
+;;; to build a mat4.  Drop to MAKE-SHAPE for ellipsoids, rotations, shear, etc.
+
+(defun shape-sphere (center radius &optional material)
+  "A sphere of RADIUS centered at CENTER: the unit +SPHERE+ uniformly scaled by
+RADIUS and translated to CENTER."
+  (make-shape (mat4-mul (mat4-from-translation center)
+                        (mat4-from-scale (vec3 radius radius radius)))
+              +sphere+
+              material))
