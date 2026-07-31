@@ -10,7 +10,7 @@
 
 (in-package #:raylisp)
 
-(declaim (inline vec3 v+ v- v* dot cross length-squared))
+(declaim (inline vec3 v+ v- v* vmul dot cross length-squared))
 
 (defstruct (vec3 (:constructor vec3 (x y z))
                  (:conc-name vec3-))
@@ -36,6 +36,14 @@
   (vec3 (* (vec3-x a) s)
         (* (vec3-y a) s)
         (* (vec3-z a) s)))
+
+(defun vmul (a b)
+  "Component-wise (Hadamard) product of A and B — glam's `Vec3 * Vec3`.
+Distinct from V* (scale by a scalar); used for tinting one color by another,
+e.g. albedo * light-intensity in a shader."
+  (vec3 (* (vec3-x a) (vec3-x b))
+        (* (vec3-y a) (vec3-y b))
+        (* (vec3-z a) (vec3-z b))))
 
 (defun dot (a b)
   "Dot product of A and B."

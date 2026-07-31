@@ -19,3 +19,10 @@
 
 (defparameter +black+ (color 0.0f0 0.0f0 0.0f0)
   "The zero color, (0 0 0) — FILM's initial/background fill.")
+
+(declaim (inline color-zero-p))
+(defun color-zero-p (c)
+  "True when C is exactly the zero color — the Rust `== Color::ZERO` guard a
+shader uses to skip a light that contributes nothing (e.g. a spotlight whose
+cone already zeroed this point out)."
+  (and (zerop (vec3-x c)) (zerop (vec3-y c)) (zerop (vec3-z c))))
