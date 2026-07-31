@@ -6,6 +6,21 @@ interactively from Doom Emacs + Sly.
 This is a spike / playground — the companion to [`ray`](../ray) — starting from a
 bare vector library and growing outward.
 
+## Demo
+
+![A red sphere on a gray ground plane, lit from the upper-right, against a blue sky gradient](examples/sphere.png)
+
+A red sphere on a gray ground, lit by a single point light with a cast shadow
+and a sky gradient — direct lighting, one sample per pixel. Render it yourself
+(writes `examples/sphere.ppm`):
+
+```sh
+sbcl --non-interactive --load examples/sphere.lisp
+```
+
+The output is binary PPM (P6); open it directly or convert it, e.g.
+`magick examples/sphere.ppm examples/sphere.png`.
+
 ## Dev environment (Nix)
 
 The dev shell provides SBCL with its Lisp dependencies pinned by nixpkgs (no
@@ -87,5 +102,11 @@ src/shape.lisp     places a Geometry in the world by an affine transform
 src/color.lisp     Color = Vec3 alias (linear RGB) + +black+
 src/camera.lisp    pinhole camera: viewport ray generation
 src/film.lisp      image buffer + binary PPM (P6) file output
+src/light.lisp     point light: position + intensity
+src/material.lisp  surface material: albedo/specular/shininess + shader ref
+src/scene.lisp     camera + shapes + lights + sky gradient; intersect/occlude
+src/shader.lisp    shader protocol: normal-as-color + lambertian (shadows)
+src/render.lisp    the render loop: per-pixel camera ray -> radiance -> film
+examples/sphere.lisp  standalone demo scene (renders the image above)
 tests/             FiveAM suites (one file per source module)
 ```
