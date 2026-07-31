@@ -170,8 +170,24 @@ separation — and take one channel from each."
                        (chan ior-b #'vec3-z))))
             (or (trace-channel ior) (tir-reflect)))))))
 
+(defun %render-row (scene film cam depth y w inv-w inv-h)
+  "Render scanline Y of FILM (all W pixels), one sample each.  The caller must
+have float traps masked (see RENDER) — this is the shared inner loop of the
+serial and parallel renderers."
+  (declare (type fixnum y w) (type single-float inv-w inv-h))
+  ;; Flip y because the film has (0, 0) at the top-left while the camera's t = 0
+  ;; is the bottom of the image.
+  (let ((tt (- 1.0f0 (* (+ y 0.5f0) inv-h))))
+    (dotimes (x w)
+      ;; Sample at the pixel center.  The primary ray is read by RADIANCE but
+      ;; never retained, so — with CAMERA-RAY inlined — it stacks.
+      (let* ((s   (* (+ x 0.5f0) inv-w))
+             (ray (camera-ray cam s tt)))
+        (declare (dynamic-extent ray))
+        (film-set-pixel film x y (radiance scene ray depth))))))
+
 (defun render (scene film)
-  "Render SCENE into FILM, one sample per pixel.  Returns FILM.
+  "Render SCENE into FILM serially, one sample per pixel.  Returns FILM.
 
 Float traps are masked once for the whole loop rather than per intersection: the
 CUBOID slab test relies on axis-parallel rays producing 1/0 = inf and boundary
@@ -186,15 +202,44 @@ keeps every ray's geometry queries trap-free with a single save/restore."
            (inv-w (/ 1.0f0 (float w 1.0f0)))
            (inv-h (/ 1.0f0 (float h 1.0f0))))
       (dotimes (y h)
-        (dotimes (x w)
-          ;; Sample at the pixel center; flip y because the film has (0, 0) at
-          ;; the top-left while the camera's t = 0 is the bottom of the image.
-          (let* ((s   (* (+ x 0.5f0) inv-w))
-                 (tt  (- 1.0f0 (* (+ y 0.5f0) inv-h)))
-                 ;; The primary ray is read by RADIANCE (which transforms it into
-                 ;; each shape's local space) but never retained, so — with
-                 ;; CAMERA-RAY inlined — it stacks.
-                 (ray (camera-ray cam s tt)))
-            (declare (dynamic-extent ray))
-            (film-set-pixel film x y (radiance scene ray depth)))))))
+        (%render-row scene film cam depth y w inv-w inv-h))))
+  film)
+
+(defun %online-cpus ()
+  "Number of online CPUs, or 4 if it can't be determined."
+  (or (ignore-errors
+        (let ((n (sb-alien:alien-funcall
+                  (sb-alien:extern-alien "sysconf"
+                                         (function sb-alien:long sb-alien:int))
+                  #+darwin 58 #+linux 84 #-(or darwin linux) -1))) ; _SC_NPROCESSORS_ONLN
+          (when (plusp n) n)))
+      4))
+
+(defun render-parallel (scene film &key (threads (%online-cpus)))
+  "Render SCENE into FILM across THREADS worker threads.  Returns FILM.
+
+Embarrassingly parallel: SCENE is read-only during a render and every pixel is
+written by exactly one thread, so no locking is needed.  Rows are striped across
+workers (y = tid, tid+threads, ...) rather than split into contiguous bands, so
+the uneven per-row cost (rows crossing the glass sphere's deep dispersion
+recursion are far heavier) spreads evenly instead of stalling on one band.
+
+Float traps are masked *per worker*: the FP trap mask is thread-local, so each
+thread must establish it (see RENDER for why the CUBOID needs it)."
+  (let* ((cam   (scene-camera scene))
+         (depth (scene-max-depth scene))
+         (w     (film-width film))
+         (h     (film-height film))
+         (inv-w (/ 1.0f0 (float w 1.0f0)))
+         (inv-h (/ 1.0f0 (float h 1.0f0)))
+         (n     (max 1 (min threads h))))
+    (flet ((worker (tid)
+             (sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow)
+               (loop for y fixnum from tid below h by n do
+                 (%render-row scene film cam depth y w inv-w inv-h)))))
+      (let ((workers (loop for tid below n
+                           collect (sb-thread:make-thread
+                                    #'worker :arguments (list tid)
+                                    :name (format nil "raylisp-render-~d" tid)))))
+        (mapc #'sb-thread:join-thread workers))))
   film)

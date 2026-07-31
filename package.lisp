@@ -60,7 +60,7 @@
            #:lambertian #:+lambertian+ #:phong #:+phong+
            #:blinn-phong #:+blinn-phong+
            ;; render
-           #:render #:radiance #:refracted-radiance #:refract-dir
-           #:dispersion-iors #:sky-color
+           #:render #:render-parallel #:radiance #:refracted-radiance
+           #:refract-dir #:dispersion-iors #:sky-color
            ;; scenes
            #:demo-scene))
