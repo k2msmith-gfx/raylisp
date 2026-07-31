@@ -2,3 +2,5 @@
 *.fasl
 *.lx64fsl
 /system-index.txt
+# Rendered demo output
+*.ppm
