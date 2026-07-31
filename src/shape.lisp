@@ -62,25 +62,51 @@ opaque MATERIAL.  The Common Lisp analog of `Shape::new`."
 be tested directly rather than placed in a BVH."
   (is-infinite-p (shape-geometry s)))
 
+(defun shape-hit-local (s ray)
+  "The LOCAL-HIT of world-space RAY against shape S (expressed in S's local
+frame), or NIL on a miss.  The world-space lift is deferred to SHAPE-FINISH-HIT
+so a caller scanning many shapes only pays for it on the closest one.
+
+The local-space ray never outlives this call — INTERSECT-LOCAL reads it and
+returns a *fresh* LOCAL-HIT whose vectors copy (not alias) the transformed
+endpoints — so the ray and its endpoints are stack-allocated (DYNAMIC-EXTENT).
+With TRANSFORM-POINT/-VECTOR and RAY inlined, that removes three heap vec3/ray
+allocations per shape per ray from the hot traversal loop."
+  (let* ((lfw (shape-local-from-world s))
+         (o   (transform-point lfw (ray-origin ray)))
+         (d   (transform-vector lfw (ray-direction ray)))
+         (local-ray (ray o d)))
+    (declare (dynamic-extent o d local-ray))
+    (intersect-local (shape-geometry s) local-ray)))
+
+(defun shape-finish-hit (s lh)
+  "Lift LOCAL-HIT LH (from SHAPE-HIT-LOCAL on S) up to a world-space HIT."
+  (hit (local-hit-tt lh)
+       (transform-point (shape-world-from-local s) (local-hit-point lh))
+       (normalize (transform-normal (shape-local-from-world s)
+                                    (local-hit-normal lh)))
+       (shape-material s)))
+
 (defun shape-intersect (s ray)
   "Intersect world-space RAY with shape S, returning a world-space HIT, or NIL
-on a miss.  Ray down to local space, intersect, lift the hit back up."
-  (let* ((local-ray (ray-transform ray (shape-local-from-world s)))
-         (lh (intersect-local (shape-geometry s) local-ray)))
+on a miss."
+  (let ((lh (shape-hit-local s ray)))
     (when lh
-      (hit (local-hit-tt lh)
-           (transform-point (shape-world-from-local s) (local-hit-point lh))
-           (normalize (transform-normal (shape-local-from-world s)
-                                        (local-hit-normal lh)))
-           (shape-material s)))))
+      (shape-finish-hit s lh))))
 
 (defun shape-occluded (s ray t-min t-max)
   "Any-hit query against shape S over the parameter range (T-MIN, T-MAX).
 T-MIN/T-MAX are in the world ray's parameterization; they pass through to the
-local query unchanged because RAY-TRANSFORM preserves the t parameter."
-  (occluded-local (shape-geometry s)
-                  (ray-transform ray (shape-local-from-world s))
-                  t-min t-max))
+local query unchanged because the transform preserves the t parameter.
+
+As in SHAPE-INTERSECT, the local ray is confined to this call, so it and its
+endpoints are stack-allocated."
+  (let* ((lfw (shape-local-from-world s))
+         (o   (transform-point lfw (ray-origin ray)))
+         (d   (transform-vector lfw (ray-direction ray)))
+         (local-ray (ray o d)))
+    (declare (dynamic-extent o d local-ray))
+    (occluded-local (shape-geometry s) local-ray t-min t-max)))
 
 ;;; --- convenience constructors ---------------------------------------------
 ;;; The common "position + uniform scale" placements, so call sites don't have

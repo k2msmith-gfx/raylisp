@@ -10,14 +10,13 @@
 
 (in-package #:raylisp)
 
-(defclass sphere (geometry)
-  ()
-  (:documentation "The canonical unit sphere: radius 1, centered at the origin."))
+(defstruct (sphere (:constructor make-sphere))
+  "The canonical unit sphere: radius 1, centered at the origin (stateless).")
 
-(defvar +sphere+ (make-instance 'sphere)
+(defvar +sphere+ (make-sphere)
   "The shared unit-sphere instance — SPHERE has no per-instance state.")
 
-(defmethod intersect-local ((g sphere) ray)
+(defun %sphere-intersect-local (ray)
   ;; Solve |O + t D|^2 = 1 for t.  With the "halved b" form, a = D.D,
   ;; h = O.D, c = O.O - 1, and t = (-h +/- sqrt(h^2 - a c)) / a.
   (let* ((o (ray-origin ray))
@@ -39,7 +38,7 @@
               ;; point P is just P — already unit length.
               (local-hit tt point point))))))))
 
-(defmethod occluded-local ((g sphere) ray t-min t-max)
+(defun %sphere-occluded-local (ray t-min t-max)
   ;; Same quadratic as INTERSECT-LOCAL, but we never build a LOCAL-HIT and we
   ;; check both roots, short-circuiting on the first one in range (handles
   ;; self-shadowing through the back face).
@@ -57,6 +56,6 @@
             (let ((t-far (/ (+ (- h) sqrt-disc) a)))
               (and (> t-far t-min) (< t-far t-max))))))))
 
-(defmethod local-bounds ((g sphere))
+(defun %sphere-local-bounds ()
   ;; The unit sphere's local bounds; SHAPE lifts this to world space.
   (aabb (vec3 -1.0f0 -1.0f0 -1.0f0) (vec3 1.0f0 1.0f0 1.0f0)))

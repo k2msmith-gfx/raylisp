@@ -47,3 +47,19 @@
              (mat4-inverse (mat4-from-translation (vec3 5.0 -2.0 3.0)))))
   (is (mat~= (mat4-from-scale (vec3 0.5 0.25 (/ 1.0 8.0)))
              (mat4-inverse (mat4-from-scale (vec3 2.0 4.0 8.0))))))
+
+(test scale-rotation-translation-composes-in-order
+  "M = T * R * S: applied to a point, scale acts first, then rotation, then
+   translation.  Checked against applying the three transforms in that order,
+   and against the origin mapping exactly to the translation."
+  (let* ((s  (vec3 2.0 3.0 1.0))
+         (q  (quat-from-axis-angle (vec3 0.0 0.0 1.0) (deg 90.0)))
+         (tr (vec3 10.0 20.0 30.0))
+         (m  (mat4-from-scale-rotation-translation s q tr))
+         (p  (vec3 1.0 0.5 -0.5))
+         (expected (transform-point (mat4-from-translation tr)
+                     (transform-point (mat4-from-quat q)
+                       (transform-point (mat4-from-scale s) p)))))
+    (is (vec~= expected (transform-point m p)))
+    ;; Scale and rotation fix the origin, so it lands exactly on the translation.
+    (is (vec~= tr (transform-point m (vec3 0.0 0.0 0.0))))))

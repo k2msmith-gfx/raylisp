@@ -55,6 +55,7 @@ Lisp analog of `Camera::new`."
           90.0f0
           aspect))
 
+(declaim (inline camera-ray))
 (defun camera-ray (cam s tt)
   "The ray through the viewport of CAM at normalized coords (S, TT) in [0, 1];
 (0, 0) is the lower-left of the image, (1, 1) the upper-right."

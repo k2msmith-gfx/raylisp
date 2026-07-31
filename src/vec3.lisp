@@ -10,7 +10,8 @@
 
 (in-package #:raylisp)
 
-(declaim (inline vec3 v+ v- v* vmul dot cross length-squared))
+(declaim (inline vec3 v+ v- v* vmul dot cross length-squared
+                 vec-length normalize normalize-or-zero reflect refract))
 
 (defstruct (vec3 (:constructor vec3 (x y z))
                  (:conc-name vec3-))
@@ -78,3 +79,20 @@ built from a zero look direction)."
     (if (< len 1e-30)
         (vec3 0.0f0 0.0f0 0.0f0)
         (v* a (/ 1.0f0 len)))))
+
+(defun reflect (i n)
+  "Reflect incident direction I about unit normal N — glam's Vec3::reflect,
+`I - 2 (I·N) N`.  Both I and N must be unit length for the result to be too."
+  (v- i (v* n (* 2.0f0 (dot i n)))))
+
+(defun refract (i n eta)
+  "Refract unit incident direction I through a surface with unit normal N,
+given ETA (the ratio of indices of refraction across the boundary) — glam's
+Vec3::refract.  Returns the zero vector on total internal reflection (when the
+radicand goes negative), matching glam's sentinel."
+  (declare (type single-float eta))
+  (let* ((n-dot-i (dot n i))
+         (k (- 1.0f0 (* eta eta (- 1.0f0 (* n-dot-i n-dot-i))))))
+    (if (>= k 0.0f0)
+        (v- (v* i eta) (v* n (+ (* eta n-dot-i) (sqrt k))))
+        (vec3 0.0f0 0.0f0 0.0f0))))

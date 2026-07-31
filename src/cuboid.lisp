@@ -1,0 +1,139 @@
+;;;; src/cuboid.lisp
+;;;;
+;;;; Ray-vs-unit-cuboid intersection.  Mirrors ~/devel/ray/src/geometry/cuboid.rs.
+;;;;
+;;;; CUBOID is the canonical axis-aligned box: x, y, z in [-1, 1] — the same
+;;;; unit box AABB tests.  Concrete boxes (arbitrary size, position, rotation)
+;;;; come from wrapping +CUBOID+ in a SHAPE with a transform, exactly like
+;;;; SPHERE/PLANE/RECT.  Panels and walls are just very flat cuboids.
+;;;;
+;;;; The slab method: the box is the intersection of three axis-aligned slabs
+;;;; ([-1, 1] on each of x/y/z).  A ray enters/exits each slab at [t0, t1]; it's
+;;;; inside the box only where all three intervals overlap —
+;;;;   t-enter = max(near t of each slab)   t-exit = min(far t of each slab)
+;;;; with a real crossing iff t-enter < t-exit.  Unlike AABB-HIT (yes/no), we
+;;;; also record which slab set t-enter/t-exit, to return that face's normal.
+
+(in-package #:raylisp)
+
+(defstruct (cuboid (:constructor make-cuboid))
+  "The canonical unit box: x, y, z in [-1, 1], centered at the origin (stateless).")
+
+(defvar +cuboid+ (make-cuboid)
+  "The shared unit-cuboid instance — CUBOID has no per-instance state.")
+
+(declaim (inline %axis-component %axis-normal))
+(defun %axis-component (v axis)
+  "Component AXIS (0=x, 1=y, 2=z) of vec3 V."
+  (ecase axis (0 (vec3-x v)) (1 (vec3-y v)) (2 (vec3-z v))))
+
+(defun %axis-normal (axis sign)
+  "A unit normal along AXIS (0=x, 1=y, 2=z) with the given SIGN.  Spelled out
+per-axis so the axis-index -> component mapping is obvious."
+  (ecase axis
+    (0 (vec3 sign 0.0f0 0.0f0))
+    (1 (vec3 0.0f0 sign 0.0f0))
+    (2 (vec3 0.0f0 0.0f0 sign))))
+
+(defun %cuboid-intersect-local (ray)
+  ;; Axis-parallel rays make 1/direction infinite and, on the exact boundary,
+  ;; 0*inf a NaN; the strict comparisons below discard NaNs (a NaN never wins >
+  ;; or <), same as AABB-HIT.  Float traps must be masked by the caller — RENDER
+  ;; does so once for the whole frame; direct callers (tests) wrap themselves.
+  (let ((o (ray-origin ray))
+        (d (ray-direction ray))
+        (t-enter sb-ext:single-float-negative-infinity)
+        (t-exit  sb-ext:single-float-positive-infinity)
+        (enter-axis 0)
+        (exit-axis 0))
+    (dotimes (axis 3)
+      (let* ((oc (%axis-component o axis))
+             (dc (%axis-component d axis))
+             (inv-d (/ 1.0f0 dc))
+             (t0 (* (- -1.0f0 oc) inv-d))     ; near plane of this slab
+             (t1 (* (-  1.0f0 oc) inv-d)))    ; far plane of this slab
+        (when (< inv-d 0.0f0)                 ; ray runs backwards on this axis
+          (rotatef t0 t1))
+        (when (> t0 t-enter) (setf t-enter t0 enter-axis axis))
+        (when (< t1 t-exit)  (setf t-exit  t1 exit-axis  axis))))
+    ;; No overlap -> miss.  <= also drops the zero-thickness edge/corner graze
+    ;; (t-enter == t-exit), and t-exit <= 0 drops a box entirely behind us.
+    (when (and (> t-exit t-enter) (> t-exit 0.0f0))
+      ;; First forward crossing: normally the entry face, but if the entry is
+      ;; at/behind the origin the ray began inside, so the first surface ahead
+      ;; is the exit face.
+      (multiple-value-bind (tt axis from-inside)
+          (if (> t-enter 0.0f0)
+              (values t-enter enter-axis nil)
+              (values t-exit  exit-axis  t))
+        ;; Outward normal: on an entry face it opposes the ray's motion on
+        ;; that axis (-sign(d)); on an exit face it points the way we head.
+        (let* ((travel (float-sign (%axis-component d axis)))
+               (sign (if from-inside travel (- travel))))
+          (local-hit tt (v+ o (v* d tt)) (%axis-normal axis sign)))))))
+
+(defun %cuboid-occluded-local (ray t-min t-max)
+  ;; Same slab intersection, but we never need the face or exact crossing —
+  ;; only whether something solid lies across the query window.  Float traps are
+  ;; the caller's responsibility (see %CUBOID-INTERSECT-LOCAL).
+  (let ((o (ray-origin ray))
+        (d (ray-direction ray))
+        (t-enter sb-ext:single-float-negative-infinity)
+        (t-exit  sb-ext:single-float-positive-infinity))
+    (dotimes (axis 3)
+      (let* ((oc (%axis-component o axis))
+             (dc (%axis-component d axis))
+             (inv-d (/ 1.0f0 dc))
+             (t0 (* (- -1.0f0 oc) inv-d))
+             (t1 (* (-  1.0f0 oc) inv-d)))
+        (when (< inv-d 0.0f0) (rotatef t0 t1))
+        (when (> t0 t-enter) (setf t-enter t0))
+        (when (< t1 t-exit)  (setf t-exit  t1))))
+    ;; The ray occupies the box for t in [t-enter, t-exit]; it occludes iff
+    ;; that chord is real and overlaps (t-min, t-max) — which also reports
+    ;; occlusion when the whole window lies inside the box.
+    (and (> t-exit t-enter) (< t-enter t-max) (> t-exit t-min))))
+
+(defun %cuboid-local-bounds ()
+  ;; Exact [-1, 1]^3.  A cuboid has non-zero extent on every axis, so unlike
+  ;; RECT no thickness fudge is needed to keep its AABB from collapsing a slab.
+  (aabb (vec3 -1.0f0 -1.0f0 -1.0f0) (vec3 1.0f0 1.0f0 1.0f0)))
+
+;;; --- closed-set geometry dispatch -----------------------------------------
+;;;
+;;; All four primitives are defined above; dispatch over them with ETYPECASE
+;;; (the enum+match analog).  These plain functions replace the former
+;;; INTERSECT-LOCAL / OCCLUDED-LOCAL / LOCAL-BOUNDS / IS-INFINITE-P generic
+;;; functions with identical signatures, so all callers (SHAPE, tests) are
+;;; unchanged.
+
+(defun intersect-local (geometry ray)
+  "Intersect RAY (in GEOMETRY's local space) with the primitive.  Returns a
+LOCAL-HIT for the nearest forward hit (t > 0), or NIL on a miss."
+  (etypecase geometry
+    (sphere (%sphere-intersect-local ray))
+    (plane  (%plane-intersect-local ray))
+    (rect   (%rect-intersect-local ray))
+    (cuboid (%cuboid-intersect-local ray))))
+
+(defun occluded-local (geometry ray t-min t-max)
+  "Any-hit query: is there any intersection of RAY with GEOMETRY at a parameter
+t strictly inside (T-MIN, T-MAX)?  Cheaper than INTERSECT-LOCAL for shadow rays."
+  (etypecase geometry
+    (sphere (%sphere-occluded-local ray t-min t-max))
+    (plane  (%plane-occluded-local ray t-min t-max))
+    (rect   (%rect-occluded-local ray t-min t-max))
+    (cuboid (%cuboid-occluded-local ray t-min t-max))))
+
+(defun local-bounds (geometry)
+  "GEOMETRY's axis-aligned bounds in its own local space."
+  (etypecase geometry
+    (sphere (%sphere-local-bounds))
+    (plane  (%plane-local-bounds))
+    (rect   (%rect-local-bounds))
+    (cuboid (%cuboid-local-bounds))))
+
+(defun is-infinite-p (geometry)
+  "True when GEOMETRY is unbounded (only the infinite PLANE) and so can't
+usefully live in a BVH leaf."
+  (typep geometry 'plane))

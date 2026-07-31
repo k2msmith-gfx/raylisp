@@ -13,11 +13,10 @@
 
 (in-package #:raylisp)
 
-(defclass plane (geometry)
-  ()
-  (:documentation "The canonical infinite plane: y = 0, normal facing +Y."))
+(defstruct (plane (:constructor make-plane))
+  "The canonical infinite plane: y = 0, normal facing +Y (stateless).")
 
-(defvar +plane+ (make-instance 'plane)
+(defvar +plane+ (make-plane)
   "The shared infinite-plane instance — PLANE has no per-instance state.")
 
 ;; The plane is one-sided in the sense that the returned normal is always +Y,
@@ -27,7 +26,7 @@
 (defvar +plane-up+ (vec3 0.0f0 1.0f0 0.0f0)
   "The plane's constant outward normal, +Y.")
 
-(defmethod intersect-local ((g plane) ray)
+(defun %plane-intersect-local (ray)
   (let* ((o (ray-origin ray))
          (d (ray-direction ray))
          (dy (vec3-y d)))
@@ -38,7 +37,7 @@
         (when (> tt 0.0f0)
           (local-hit tt (v+ o (v* d tt)) +plane-up+))))))
 
-(defmethod occluded-local ((g plane) ray t-min t-max)
+(defun %plane-occluded-local (ray t-min t-max)
   ;; Plane intersection is already O(1) — a single divide; occlusion just skips
   ;; building the LOCAL-HIT.
   (let ((dy (vec3-y (ray-direction ray))))
@@ -46,11 +45,9 @@
       (let ((tt (/ (- (vec3-y (ray-origin ray))) dy)))
         (and (> tt t-min) (< tt t-max))))))
 
-(defmethod local-bounds ((g plane))
+(defun %plane-local-bounds ()
   ;; Unbounded on every axis.  SHAPE never maps these corners (see its bounds
   ;; guard); an infinite plane's world bounds are simply infinite.
   (let ((pos sb-ext:single-float-positive-infinity)
         (neg sb-ext:single-float-negative-infinity))
     (aabb (vec3 neg neg neg) (vec3 pos pos pos))))
-
-(defmethod is-infinite-p ((g plane)) t)

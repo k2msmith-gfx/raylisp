@@ -36,31 +36,18 @@
   (material nil))
 
 ;;; --- the protocol ----------------------------------------------------------
-
-(defclass geometry ()
-  ()
-  (:documentation
-   "A canonical geometric primitive that knows how to intersect a ray in its
-own local frame.  Subclasses implement INTERSECT-LOCAL, OCCLUDED-LOCAL and
-LOCAL-BOUNDS; world placement is handled by SHAPE."))
-
-(defgeneric intersect-local (geometry ray)
-  (:documentation
-   "Intersect RAY (in GEOMETRY's local space) with the primitive.  Return a
-LOCAL-HIT for the nearest forward hit (t > 0), or NIL on a miss."))
-
-(defgeneric occluded-local (geometry ray t-min t-max)
-  (:documentation
-   "Any-hit query: is there any intersection of RAY with GEOMETRY at a
-parameter t strictly inside (T-MIN, T-MAX)?  Cheaper than INTERSECT-LOCAL for
-shadow rays — no hit point or normal is computed, and it can stop at the first
-root in range."))
-
-(defgeneric local-bounds (geometry)
-  (:documentation "GEOMETRY's axis-aligned bounds in its own local space."))
-
-(defgeneric is-infinite-p (geometry)
-  (:documentation
-   "True when GEOMETRY is unbounded (e.g. an infinite plane) and so can't
-usefully live in a BVH leaf.  Defaults to NIL.")
-  (:method ((g geometry)) nil))
+;;;
+;;; Dispatch is a *closed set*: the concrete primitives are known in advance
+;;; (sphere/plane/rect/cuboid), so rather than CLOS generic functions we use
+;;; plain functions that ETYPECASE on the geometry — the Common Lisp analog of
+;;; the Rust `enum` + `match` (see the ShaderKind note in shader.rs on why the
+;;; Rust code avoids `dyn`).  This drops the per-call PCL discriminating
+;;; function / cache / funcallable-instance trampoline from the hot ray loop.
+;;;
+;;; The primitives are DEFSTRUCTs, not CLOS classes: struct TYPEP is a direct,
+;;; sealed layout check (no class-precedence walk), which is what makes the
+;;; ETYPECASE cheaper than the generic dispatch it replaces — an unsealed
+;;; standard-class TYPEP is actually *slower* than PCL's cached dispatch.  Each
+;;; primitive is a stateless singleton (+SPHERE+ etc.) providing a per-type
+;;; worker (%SPHERE-INTERSECT-LOCAL, ...); the dispatchers live at the end of
+;;; cuboid.lisp, once every worker is defined.

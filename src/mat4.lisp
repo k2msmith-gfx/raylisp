@@ -82,6 +82,15 @@ the page); they are stored column-major internally to match glam."
                  (* (mref a i 3) (mref b 3 j))))))
     (%mat4 out)))
 
+(defun mat4-from-scale-rotation-translation (scale rotation translation)
+  "Affine transform that scales by vec3 SCALE, rotates by quaternion ROTATION,
+then translates by vec3 TRANSLATION — the glam
+Mat4::from_scale_rotation_translation analog (M = T * R * S).  Applied to a
+point, SCALE acts first, then ROTATION, then TRANSLATION."
+  (mat4-mul (mat4-from-translation translation)
+            (mat4-mul (mat4-from-quat rotation)
+                      (mat4-from-scale scale))))
+
 (defun mat4-inverse (m)
   "Inverse of M via Gauss-Jordan elimination with partial pivoting.
 

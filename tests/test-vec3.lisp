@@ -46,3 +46,34 @@
          (n (normalize v)))
     (is (~= 1.0 (vec-length n)))
     (is (vec~= (vec3 (/ 1.0 3.0) (/ 2.0 3.0) (/ 2.0 3.0)) n))))
+
+(test reflect-mirrors-about-the-normal
+  "A ray heading down-and-right into a floor (normal +Y) reflects up-and-right:
+   the tangential (x) component is preserved, the normal (y) component flips."
+  (let ((r (reflect (normalize (vec3 1.0 -1.0 0.0)) (vec3 0.0 1.0 0.0))))
+    (is (vec~= (normalize (vec3 1.0 1.0 0.0)) r))
+    (is (~= 1.0 (vec-length r)))))          ; unit in, unit out
+
+(test refract-obeys-snells-law
+  "Entering denser glass (ior 1.5) at 45° bends the ray *toward* the normal.
+   Oracle is Snell's law computed by hand, independent of REFRACT's formula."
+  (let* ((ior      1.5)
+         (theta-i  (deg 45.0))
+         (normal   (vec3 0.0 1.0 0.0))
+         (incident (vec3 (sin theta-i) (- (cos theta-i)) 0.0))
+         ;; REFRACT takes ETA (n1/n2); entering air->glass is 1/ior, and the
+         ;; normal must oppose the incident ray, so pass it as-is here.
+         (got      (refract incident normal (/ 1.0 ior)))
+         (theta-t  (asin (/ (sin theta-i) ior)))
+         (expected (vec3 (sin theta-t) (- (cos theta-t)) 0.0)))
+    (is (vec~= expected got))
+    (is (< theta-t theta-i))))              ; toward the normal: smaller angle
+
+(test refract-returns-zero-on-total-internal-reflection
+  "At a steep angle (60°) with ETA = 1.5 (glass -> air), the radicand goes
+   negative — past the critical angle (~41.8°) no transmitted ray exists — so
+   REFRACT returns the glam zero-vector sentinel."
+  (let* ((theta-i  (deg 60.0))
+         (normal   (vec3 0.0 1.0 0.0))
+         (incident (vec3 (sin theta-i) (- (cos theta-i)) 0.0)))
+    (is (vec~= (vec3 0.0 0.0 0.0) (refract incident normal 1.5)))))
