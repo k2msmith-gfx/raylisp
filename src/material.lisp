@@ -13,7 +13,7 @@
 ;;;;
 ;;;; The SHADER slot defaults to NIL meaning "the renderer's default shader"
 ;;;; (Lambertian).  Storing NIL rather than the +LAMBERTIAN+ instance keeps
-;;;; this file free of any reference to shader.lisp, which in turn lets the
+;;;; this file free of any reference to the shaders, which in turn lets the
 ;;;; shader's methods reference MATERIAL-ALBEDO without a circular load
 ;;;; dependency.  RADIANCE resolves NIL to +LAMBERTIAN+ at shade time.
 

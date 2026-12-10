@@ -126,9 +126,10 @@ src/camera.lisp    pinhole camera: viewport ray generation
 src/film.lisp      image buffer + binary PPM (P6) file output
 src/light.lisp     point light and spotlight
 src/material.lisp  surface material: albedo/specular/shininess + shader ref
-src/scene.lisp     camera + shapes + lights + sky gradient; intersect/occlude
-src/shader.lisp    shaders: normal-as-color, lambertian, phong, blinn-phong (with shadow rays)
-src/render.lisp    serial and parallel render loops; recursive radiance
+src/render.lisp    one block-compiled file in three parts:
+                     scene: camera + shapes + lights + sky gradient; intersect/occlude
+                     shaders: normal-as-color, lambertian, phong, blinn-phong (with shadow rays)
+                     integrator: recursive radiance; serial and parallel render loops
 src/scenes.lisp    the built-in demo scene (the benchmark workload)
 examples/sphere.lisp  standalone demo scene (the smaller example above)
 examples/bench.lisp   the benchmark: serial + parallel, Mpix/s and allocation

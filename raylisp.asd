@@ -26,9 +26,16 @@
                              (:file "film")
                              (:file "light")
                              (:file "material")
-                             (:file "scene")
-                             (:file "shader")
-                             (:file "render")
+                             ;; Scene queries, shaders and integrator: one
+                             ;; file compiled as one block, so calls among
+                             ;; them are direct and pass floats in registers
+                             ;; (see the head of the file).  SBCL only honours
+                             ;; block compilation when asked to.
+                             (:file "render"
+                              :around-compile
+                              (lambda (compile)
+                                (let ((sb-ext:*block-compile-default* t))
+                                  (funcall compile))))
                              (:file "scenes"))))
   ;; `(asdf:test-system "raylisp")` is our `cargo test`: it loads and runs the
   ;; companion test system below.
