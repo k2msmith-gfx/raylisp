@@ -59,9 +59,9 @@ the reflection/refraction recursion in RADIANCE."
                                   single-float single-float single-float
                                   &optional))
                 %scene-hit))
-(defun %scene-hit (scene ox oy oz dx dy dz)
-  "The closest forward hit of the ray with origin (OX OY OZ) and direction
-(DX DY DZ) against any shape in SCENE, as scalars:
+(defun/v %scene-hit (scene (vec o) (vec d))
+  "The closest forward hit of the ray with origin O and direction D against any
+shape in SCENE, as scalars:
 (VALUES SHAPE TT PX PY PZ NX NY NZ) in world space, SHAPE being NIL on a full
 miss.  Flat loop over every shape (no acceleration structure yet).  Allocates
 nothing: the running best is seven float locals, not a hit record.
@@ -76,7 +76,7 @@ Compares shapes on their local hits and only lifts the winner up to world space
     ;; The ray arrives as six floats, so no shape reads it from memory.
     (dolist (shape (scene-shapes scene))
       (multiple-value-bind (tt px py pz nx ny nz)
-          (%shape-hit-local shape ox oy oz dx dy dz)
+          (vcall %shape-hit-local shape (vec o) (vec d))
         (when (and (> tt 0.0f0)
                    (or (null best-shape) (< tt best-tt)))
           (setf best-shape shape
@@ -103,13 +103,12 @@ HIT, or NIL on a full miss.  The allocating convenience face of %SCENE-HIT."
                              single-float single-float)
                           boolean)
                 %scene-occluded))
-(defun %scene-occluded (scene ox oy oz dx dy dz t-min t-max)
-  "True when ANY shape in SCENE meets the ray with origin (OX OY OZ) and
-direction (DX DY DZ) at a parameter t in (T-MIN, T-MAX).  Used for shadow rays:
-we only care that something blocks the light, not which shape, so we stop at
-the first occluder."
+(defun/v %scene-occluded (scene (vec o) (vec d) t-min t-max)
+  "True when ANY shape in SCENE meets the ray with origin O and direction D at
+a parameter t in (T-MIN, T-MAX).  Used for shadow rays: we only care that
+something blocks the light, not which shape, so we stop at the first occluder."
   (dolist (shape (scene-shapes scene) nil)
-    (when (%shape-occluded shape ox oy oz dx dy dz t-min t-max)
+    (when (vcall %shape-occluded shape (vec o) (vec d) t-min t-max)
       (return t))))
 
 (declaim (ftype (function (scene ray single-float single-float) boolean)

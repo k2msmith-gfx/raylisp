@@ -113,6 +113,12 @@ The second change matters because a full call with nine float arguments passes m
 
 Rust's figures were measured before the machine slowed, so its true lead after this step is probably nearer 1.2×.
 
+### After step 8: vector macros
+
+Step 8 left the hot path passing every vector as three separate float arguments, which is fast but long-winded. Three small macros in `src/vec3.lisp` (`defun/v`, `vcall` and `vlet`, about 50 lines) let the source name a vector once: `(vec p)` stands for the three variables `p.x`, `p.y` and `p.z`. The compiled code is the same, so this is not a performance step: serial measured 6.46 and 6.51 Mpix/s against 6.41 before, within run-to-run variation, with the image unchanged.
+
+LLVM takes small structs apart into registers by itself (scalar replacement). SBCL does not, and steps 5, 6 and 8 were that transformation done by hand. The macros are the same transformation written once, as a library.
+
 ## Fable's guesses against the measurements
 
 Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of thirteen predictions, six held, four were partly right and three were wrong.

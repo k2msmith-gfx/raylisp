@@ -25,11 +25,12 @@
 (defparameter +shadow-t-min+ 1e-3
   "Near cutoff for shadow rays, to avoid self-shadowing at the hit point.")
 
-;; The workers take the hit as scalars — point (PX PY PZ), unit normal
-;; (NX NY NZ) and the material — and return the color as (VALUES R G B): both
-;; cross a function boundary, where a struct would have to be heap-allocated.
-;; Inside a worker they stay scalars too: the vector arithmetic is done on bare
-;; floats with the %-forms from vec3.lisp, so no vec3 or ray is built per light.
+;; The workers take the hit as scalars — point P, unit normal N (three floats
+;; each, see DEFUN/V in vec3.lisp) and the material — and return the color as
+;; (VALUES R G B): both cross a function boundary, where a struct would have to
+;; be heap-allocated.  Inside a worker they stay scalars too, so no vec3 or ray
+;; is built per light.  A color bound by VLET has its red, green and blue in
+;; .X .Y .Z, like any other vector.
 ;;
 ;; Like GEOMETRY, the shading models are a closed set of stateless DEFSTRUCT
 ;; singletons, so SHADE dispatches with ETYPECASE over per-type workers
@@ -56,35 +57,33 @@ intersection geometry right?'")
 
 ;;; --- the light loop shared by the lit models -------------------------------
 
-(defmacro do-lit-lights ((ir ig ib lx ly lz cos-theta)
-                         (scene px py pz nx ny nz) &body body)
-  "Run BODY once for each light in SCENE that actually reaches the surface point
-(PX PY PZ) with unit normal (NX NY NZ), with IR IG IB bound to the light's
-intensity there, LX LY LZ to the unit direction toward it and COS-THETA to N.L.
-SCENE and the six coordinates must be variables: they are evaluated per light.
+(defmacro do-lit-lights ((intensity to-light cos-theta) (scene point normal)
+                         &body body)
+  "Run BODY once for each light in SCENE that actually reaches the surface at
+vector POINT with unit normal vector NORMAL, with the vector INTENSITY bound to
+the light's color there, the vector TO-LIGHT to the unit direction toward it
+and COS-THETA to N.L.
 
 Three kinds of light are skipped, cheapest test first: one the surface faces
 away from, one whose own falloff has zeroed this point out (a spotlight outside
 its cone), and one hidden behind an occluder."
-  (let ((light (gensym "LIGHT"))
-        (qx (gensym "QX")) (qy (gensym "QY")) (qz (gensym "QZ"))
-        (tx (gensym "TX")) (ty (gensym "TY")) (tz (gensym "TZ")))
+  (let ((light (gensym "LIGHT")) (position (gensym "POSITION"))
+        (span (gensym "SPAN")))
     `(dolist (,light (scene-lights ,scene))
-       (with-vec3 (,qx ,qy ,qz) (light-position ,light)
-         (let ((,tx (- ,qx ,px)) (,ty (- ,qy ,py)) (,tz (- ,qz ,pz)))
-           (multiple-value-bind (,lx ,ly ,lz) (%normalize ,tx ,ty ,tz)
-             (declare (ignorable ,lx ,ly ,lz))
-             (let ((,cos-theta (%dot ,nx ,ny ,nz ,lx ,ly ,lz)))
-               ;; Back-face cull before the (expensive) shadow query.
-               (when (> ,cos-theta 0.0f0)
-                 (multiple-value-bind (,ir ,ig ,ib) (%light-rgb ,light ,px ,py ,pz)
-                   (unless (and (zerop ,ir) (zerop ,ig) (zerop ,ib))
-                     ;; Shadow ray with the UN-normalized direction (light - P):
-                     ;; the light lands at exactly t = 1, so t-max = 1 rejects
-                     ;; occluders that are actually beyond the light.
-                     (unless (%scene-occluded ,scene ,px ,py ,pz ,tx ,ty ,tz
-                                              +shadow-t-min+ 1.0f0)
-                       ,@body)))))))))))
+       (vlet ((,position (vec3-values (light-position ,light)))
+              (,span     (%v- (vec ,position) (vec ,point)))
+              (,to-light (%normalize (vec ,span))))
+         (let ((,cos-theta (vcall %dot (vec ,normal) (vec ,to-light))))
+           ;; Back-face cull before the (expensive) shadow query.
+           (when (> ,cos-theta 0.0f0)
+             (vlet ((,intensity (%light-rgb ,light (vec ,point))))
+               (unless (vcall %zero-p (vec ,intensity))
+                 ;; Shadow ray with the UN-normalized direction (light - P): the
+                 ;; light lands at exactly t = 1, so t-max = 1 rejects occluders
+                 ;; that are actually beyond the light.
+                 (unless (vcall %scene-occluded ,scene (vec ,point) (vec ,span)
+                                +shadow-t-min+ 1.0f0)
+                   ,@body)))))))))
 
 ;;; --- LAMBERTIAN: cosine-weighted diffuse ----------------------------------
 
@@ -97,21 +96,22 @@ per light and drops occluded ones; back-face culls first.")
 (defvar +lambertian+ (make-lambertian)
   "Shared stateless LAMBERTIAN instance — the default shading model.")
 
-(defun %shade-lambertian (scene px py pz nx ny nz mat)
-  (declare (type single-float px py pz nx ny nz))
-  (with-vec3 (ar ag ab) (material-albedo mat)
-    (with-vec3 (er eg eb) (scene-ambient scene)
-      ;; Accumulate in unboxed r/g/b, which stay in registers and leave as
-      ;; three values.
-      ;; Ambient floor — environmental light * this surface's albedo.
-      (let ((r (* er ar)) (g (* eg ag)) (b (* eb ab)))
-        (declare (type single-float r g b))
-        (do-lit-lights (ir ig ib lx ly lz cos-theta) (scene px py pz nx ny nz)
-          ;; color += albedo * intensity * cos-theta, per channel
-          (incf r (* ar ir cos-theta))
-          (incf g (* ag ig cos-theta))
-          (incf b (* ab ib cos-theta)))
-        (values r g b)))))
+(defun/v %shade-lambertian (scene (vec p) (vec n) mat)
+  (vlet ((albedo  (vec3-values (material-albedo mat)))
+         (ambient (vec3-values (scene-ambient scene))))
+    ;; Accumulate in unboxed r/g/b, which stay in registers and leave as three
+    ;; values.
+    ;; Ambient floor — environmental light * this surface's albedo.
+    (let ((r (* ambient.x albedo.x))
+          (g (* ambient.y albedo.y))
+          (b (* ambient.z albedo.z)))
+      (declare (type single-float r g b))
+      (do-lit-lights (light to-light cos-theta) (scene p n)
+        ;; color += albedo * intensity * cos-theta, per channel
+        (incf r (* albedo.x light.x cos-theta))
+        (incf g (* albedo.y light.y cos-theta))
+        (incf b (* albedo.z light.z cos-theta)))
+      (values r g b))))
 
 ;;; --- PHONG: diffuse + reflection-vector specular --------------------------
 
@@ -125,34 +125,35 @@ highlight is NOT tinted by albedo (a red plastic ball shows a white glint).")
 (defvar +phong+ (make-phong)
   "Shared stateless PHONG instance.")
 
-(defun %shade-phong (scene dx dy dz px py pz nx ny nz mat)
-  (declare (type single-float dx dy dz px py pz nx ny nz))
-  (let ((shininess (material-shininess mat)))
-    (with-vec3 (ar ag ab) (material-albedo mat)
-      (with-vec3 (sr sg sb) (material-specular mat)
-        (with-vec3 (er eg eb) (scene-ambient scene)
-          ;; Back toward the camera; the ray direction (DX DY DZ) may be
-          ;; non-unit and points into the scene, hence flip and normalize.
-          (multiple-value-bind (vx vy vz)
-              (%normalize (* dx -1.0f0) (* dy -1.0f0) (* dz -1.0f0))
-            ;; Unboxed r/g/b accumulator (see %SHADE-LAMBERTIAN).
-            (let ((r (* er ar)) (g (* eg ag)) (b (* eb ab)))
-              (declare (type single-float r g b))
-              (do-lit-lights (ir ig ib lx ly lz cos-theta) (scene px py pz nx ny nz)
-                ;; Diffuse — identical to Lambertian.
-                (incf r (* ar ir cos-theta))
-                (incf g (* ag ig cos-theta))
-                (incf b (* ab ib cos-theta))
-                ;; Specular — reflect the incoming beam (-L) about the normal
-                ;; and measure alignment with the view direction.
-                (multiple-value-bind (rx ry rz)
-                    (%reflect (* lx -1.0f0) (* ly -1.0f0) (* lz -1.0f0) nx ny nz)
-                  (let ((spec (expt (max 0.0f0 (%dot rx ry rz vx vy vz))
-                                    shininess)))
-                    (incf r (* sr ir spec))
-                    (incf g (* sg ig spec))
-                    (incf b (* sb ib spec)))))
-              (values r g b))))))))
+(defun/v %shade-phong (scene (vec d) (vec p) (vec n) mat)
+  (vlet ((albedo   (vec3-values (material-albedo mat)))
+         (specular (vec3-values (material-specular mat)))
+         (ambient  (vec3-values (scene-ambient scene)))
+         ;; Back toward the camera; the ray direction D may be non-unit and
+         ;; points into the scene, hence flip and normalize.
+         (back     (%v* (vec d) -1.0f0))
+         (view     (%normalize (vec back))))
+    ;; Unboxed r/g/b accumulator (see %SHADE-LAMBERTIAN).
+    (let ((shininess (material-shininess mat))
+          (r (* ambient.x albedo.x))
+          (g (* ambient.y albedo.y))
+          (b (* ambient.z albedo.z)))
+      (declare (type single-float r g b))
+      (do-lit-lights (light to-light cos-theta) (scene p n)
+        ;; Diffuse — identical to Lambertian.
+        (incf r (* albedo.x light.x cos-theta))
+        (incf g (* albedo.y light.y cos-theta))
+        (incf b (* albedo.z light.z cos-theta))
+        ;; Specular — reflect the incoming beam (-L) about the normal and
+        ;; measure alignment with the view direction.
+        (vlet ((incoming  (%v* (vec to-light) -1.0f0))
+               (reflected (%reflect (vec incoming) (vec n))))
+          (let ((spec (expt (max 0.0f0 (vcall %dot (vec reflected) (vec view)))
+                            shininess)))
+            (incf r (* specular.x light.x spec))
+            (incf g (* specular.y light.y spec))
+            (incf b (* specular.z light.z spec)))))
+      (values r g b))))
 
 ;;; --- BLINN-PHONG: diffuse + half-vector specular --------------------------
 
@@ -166,32 +167,33 @@ reflection vector.  Its lobe is wider than Phong's at the same exponent.")
 (defvar +blinn-phong+ (make-blinn-phong)
   "Shared stateless BLINN-PHONG instance.")
 
-(defun %shade-blinn-phong (scene dx dy dz px py pz nx ny nz mat)
-  (declare (type single-float dx dy dz px py pz nx ny nz))
-  (let ((shininess (material-shininess mat)))
-    (with-vec3 (ar ag ab) (material-albedo mat)
-      (with-vec3 (sr sg sb) (material-specular mat)
-        (with-vec3 (er eg eb) (scene-ambient scene)
-          ;; Unit vector back toward the camera (see %SHADE-PHONG).
-          (multiple-value-bind (vx vy vz)
-              (%normalize (* dx -1.0f0) (* dy -1.0f0) (* dz -1.0f0))
-            ;; Unboxed r/g/b accumulator (see %SHADE-LAMBERTIAN).
-            (let ((r (* er ar)) (g (* eg ag)) (b (* eb ab)))
-              (declare (type single-float r g b))
-              (do-lit-lights (ir ig ib lx ly lz cos-theta) (scene px py pz nx ny nz)
-                ;; Diffuse — identical to Lambertian.
-                (incf r (* ar ir cos-theta))
-                (incf g (* ag ig cos-theta))
-                (incf b (* ab ib cos-theta))
-                ;; Specular — half-vector between view and light directions.
-                (multiple-value-bind (hx hy hz)
-                    (%normalize (+ vx lx) (+ vy ly) (+ vz lz))
-                  (let ((spec (expt (max 0.0f0 (%dot nx ny nz hx hy hz))
-                                    shininess)))
-                    (incf r (* sr ir spec))
-                    (incf g (* sg ig spec))
-                    (incf b (* sb ib spec)))))
-              (values r g b))))))))
+(defun/v %shade-blinn-phong (scene (vec d) (vec p) (vec n) mat)
+  (vlet ((albedo   (vec3-values (material-albedo mat)))
+         (specular (vec3-values (material-specular mat)))
+         (ambient  (vec3-values (scene-ambient scene)))
+         ;; Unit vector back toward the camera (see %SHADE-PHONG).
+         (back     (%v* (vec d) -1.0f0))
+         (view     (%normalize (vec back))))
+    ;; Unboxed r/g/b accumulator (see %SHADE-LAMBERTIAN).
+    (let ((shininess (material-shininess mat))
+          (r (* ambient.x albedo.x))
+          (g (* ambient.y albedo.y))
+          (b (* ambient.z albedo.z)))
+      (declare (type single-float r g b))
+      (do-lit-lights (light to-light cos-theta) (scene p n)
+        ;; Diffuse — identical to Lambertian.
+        (incf r (* albedo.x light.x cos-theta))
+        (incf g (* albedo.y light.y cos-theta))
+        (incf b (* albedo.z light.z cos-theta))
+        ;; Specular — half-vector between view and light directions.
+        (vlet ((half-raw (%v+ (vec view) (vec to-light)))
+               (half     (%normalize (vec half-raw))))
+          (let ((spec (expt (max 0.0f0 (vcall %dot (vec n) (vec half)))
+                            shininess)))
+            (incf r (* specular.x light.x spec))
+            (incf g (* specular.y light.y spec))
+            (incf b (* specular.z light.z spec)))))
+      (values r g b))))
 
 ;;; --- closed-set shader dispatch -------------------------------------------
 
@@ -201,25 +203,24 @@ reflection vector.  Its lobe is wider than Phong's at the same exponent.")
                           (values single-float single-float single-float
                                   &optional))
                 %shade))
-(defun %shade (shader scene dx dy dz px py pz nx ny nz mat)
-  "The color, as (VALUES R G B), of a world-space hit at point (PX PY PZ) with
-unit normal (NX NY NZ) and material MAT under SHADER, given the enclosing SCENE
-and the direction (DX DY DZ) of the incoming ray.  Dispatches over the closed
-set of shading models.  Allocates nothing."
+(defun/v %shade (shader scene (vec d) (vec p) (vec n) mat)
+  "The color, as (VALUES R G B), of a world-space hit at point P with unit
+normal N and material MAT under SHADER, given the enclosing SCENE and the
+direction D of the incoming ray.  Dispatches over the closed set of shading
+models.  Allocates nothing."
   (etypecase shader
-    (lambertian      (%shade-lambertian scene px py pz nx ny nz mat))
-    (phong           (%shade-phong scene dx dy dz px py pz nx ny nz mat))
-    (blinn-phong     (%shade-blinn-phong scene dx dy dz px py pz nx ny nz mat))
-    (normal-as-color (%shade-normal-as-color nx ny nz))))
+    (lambertian      (vcall %shade-lambertian scene (vec p) (vec n) mat))
+    (phong           (vcall %shade-phong scene (vec d) (vec p) (vec n) mat))
+    (blinn-phong     (vcall %shade-blinn-phong scene (vec d) (vec p) (vec n) mat))
+    (normal-as-color (vcall %shade-normal-as-color (vec n)))))
 
 (defun shade (shader scene ray hit)
   "The COLOR of HIT (a world-space ray-surface intersection) under SHADER, given
 the enclosing SCENE and incoming RAY.  The allocating convenience face of
 %SHADE, which the renderer calls directly.  RAY may be NIL for a shader that
 ignores the view direction (LAMBERTIAN, NORMAL-AS-COLOR)."
-  (with-vec3 (dx dy dz) (if ray (ray-direction ray) +black+)
-    (with-vec3 (px py pz) (hit-point hit)
-      (with-vec3 (nx ny nz) (hit-normal hit)
-        (multiple-value-bind (r g b)
-            (%shade shader scene dx dy dz px py pz nx ny nz (hit-material hit))
-          (color r g b))))))
+  (vlet ((d (vec3-values (if ray (ray-direction ray) +black+)))
+         (p (vec3-values (hit-point hit)))
+         (n (vec3-values (hit-normal hit))))
+    (multiple-value-call #'color
+      (vcall %shade shader scene (vec d) (vec p) (vec n) (hit-material hit)))))
