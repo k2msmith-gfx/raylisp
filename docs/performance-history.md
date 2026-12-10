@@ -2,7 +2,7 @@
 
 10 December 2026
 
-The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.45× slower on one core (1.12 to 5.17 Mpix/s), and from 24× to 1.6× slower on all cores, in five steps on 10 December 2026. The rendered image stayed byte-identical throughout.
+The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.40× slower on one core (1.12 to 5.36 Mpix/s), and from 24× to 1.55× slower on all cores, in six steps on 10 December 2026. The rendered image stayed byte-identical throughout.
 
 ## Background
 
@@ -21,7 +21,7 @@ The December work was prompted by a Reddit reply to a post about that result. Th
 
 ![The demo scene: glass, mirror and matte spheres, a cuboid and a rectangle on a ground plane under three lights](demo-scene.png)
 
-The benchmark render: the demo scene at 1280×720, as produced after step 5. It is byte-identical to the render from the July baseline.
+The benchmark render: the demo scene at 1280×720, as produced after step 6. It is byte-identical to the render from the July baseline.
 
 To reproduce the Lisp figures, run `sbcl --non-interactive --load examples/bench.lisp` from the repository root. The Rust figures cannot be reproduced from this repository: `ray` is private.
 
@@ -29,7 +29,7 @@ The comparison is not exactly like for like: the Rust renderer uses a bounding-v
 
 ## Performance at each step
 
-The last step, which touched the least-suspected code, gave the largest gain: 81% on one core.
+Step 5, which touched the least-suspected code, gave the largest gain: 81% on one core.
 
 | Step | Serial (Mpix/s) | Serial gain | Parallel (Mpix/s) | Allocated per frame | Rust lead, serial | Rust lead, parallel | Commit |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ The last step, which touched the least-suspected code, gave the largest gain: 81
 | 3. `shape` as a struct | 2.61 | +32% | 19.3 | 0 MB | 2.9× | 3.2× | `043dfc9` |
 | 4. Typed shadow-ray path | 2.85 | +9% | 22 | 0 MB | 2.6× | 2.8× | `4b74f93` |
 | 5. Read-once ray transform | 5.17 | +81% | 37.5 | 0 MB | 1.45× | 1.6× | `d026ef2` |
+| 6. Scalar hit lift | 5.36 | +4% | 39 | 0 MB | 1.40× | 1.55× | `741a0e7` |
 | Rust `ray`, for reference | 7.5 |  | 61 |  |  |  | `a36e0138` |
 
 Steps 1 and 2 went into one commit. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
@@ -75,11 +76,17 @@ The shadow-ray range (`t-min`, `t-max`) was undeclared, so its comparisons went 
 
 ### 5. Read-once ray transform
 
-For every shape, the ray was transformed into the shape's local space, written into a stack-allocated ray, and then read straight back by the intersection test. Each write tagged the float and each read untagged it. The transform now hands six floats to the test in registers, the twelve matrix elements are loaded once, and the world ray is read once per ray, not once per shape. After this step there is no `vec3` or `ray` object on the hot path between the camera and the shader.
+For every shape, the ray was transformed into the shape's local space, written into a stack-allocated ray, and then read straight back by the intersection test. Each write tagged the float and each read untagged it. The transform now hands six floats to the test in registers, the twelve matrix elements are loaded once, and the world ray is read once per ray, not once per shape.
+
+### 6. Scalar hit lift
+
+Once the closest shape is known, its hit point and normal are lifted from the shape's local space to world space. That built five `vec3` objects on the stack and read them straight back: the pattern of step 5, but once per ray, not once per shape. It now runs on bare floats. Before it, the geometry dispatch was checked and left alone: it is a type test over four structs with the kernels inline, with no generic call left.
+
+After this step there is no `vec3` or `ray` object on the hot path between the camera and the shader.
 
 ## Fable's guesses against the measurements
 
-Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of ten predictions, three held, four were partly right and three were wrong.
+Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of eleven predictions, four held, four were partly right and three were wrong.
 
 | # | Guess | What the measurement showed | Verdict |
 | --- | --- | --- | --- |
@@ -93,16 +100,17 @@ Fable (the Claude model doing the work) was usually right about which mechanism 
 | 8 | The untyped shadow-ray path costs about 5 to 6%. | +9%. | Right |
 | 9 | Steps 3 and 4 together will bring the Rust lead from 3.8× to perhaps 3.2×. | They brought it to 2.6×. | Partly right |
 | 10 | About 80% of the time is ordinary float code that SBCL compiles two to three times worse than LLVM, spread across the whole loop and fixable only one function at a time. | SBCL's lack of scalar replacement was the right diagnosis. The cost was not spread out: one hand-off between the transform and the intersection test held nearly half the frame time. | Partly right |
+| 11 | The hit lift repeats step 5's pattern but runs once per ray, so the gain will be much smaller. | +4%. | Right |
 
 Guess 3 counts as right because a 5% change on one kernel is within what the earlier whole-frame test called no difference.
 
 ### The Reddit claim
 
-Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 5 the renderer is at 0.69 of Rust on one core. The claim is not confirmed, but Fable's pessimism was overstated, and the reply's advice (keep the hot path unboxed) is what every one of the five steps did.
+Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 6 the renderer is at 0.71 of Rust on one core. The claim is not confirmed, but Fable's pessimism was overstated, and the reply's advice (keep the hot path unboxed) is what every one of the six steps did.
 
 ## The pattern in the misses
 
-From step 3 onward every magnitude error ran the same way: Fable underestimated the gain, by up to three times on the struct change and by an order of magnitude on the transform.
+From step 3 to step 5 every magnitude error ran the same way: Fable underestimated the gain, by up to three times on the struct change and by an order of magnitude on the transform.
 
 - **Profile shares understate the gain.** Removing a call does more than save the call. A struct accessor also tells the compiler the slot's type, which speeds up the code that follows it (Fable's explanation for the 32%; it was not confirmed in the machine code). A profile shows where time is spent, not what the surrounding code could become.
 - **The profile could not name the hot functions.** On arm64 the statistical profiler reported the three largest entries as unknown functions. Fable inferred what they were from call totals and reasoned from there, which is one reason the transform hand-off went unseen.
@@ -114,6 +122,6 @@ The guesses that held were the ones made straight from a measurement of the thin
 ### Not measured
 
 - **Bounding-volume hierarchy:** Fable judged its absence unimportant with 9 shapes. No test was run.
-- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 5 the estimate no longer rests on current numbers.
-- **Remaining gap:** where the last 1.45× goes has not been profiled. The shaders and the recursive integrator still build `vec3` objects on the stack.
+- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 6 the estimate no longer rests on current numbers.
+- **Remaining gap:** where the last 1.40× goes has not been profiled. The shaders and the recursive integrator still build `vec3` objects on the stack.
 - **Other scenes and x86-64:** every December figure is from one scene on one arm64 machine.
