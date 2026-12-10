@@ -21,41 +21,43 @@
 
 (in-package #:raylisp)
 
-(defclass shape ()
-  ((world-from-local :initarg :world-from-local :type mat4
-                     :reader shape-world-from-local)
-   ;; Derived once in INITIALIZE-INSTANCE — a SHAPE never moves after
-   ;; construction, so its inverse and world-space bounds are fixed.
-   (local-from-world :type mat4  :reader shape-local-from-world)
-   (bounds           :type aabb  :reader shape-bounds)
-   (geometry         :initarg :geometry :reader shape-geometry)
-   ;; Opaque placeholder — a real MATERIAL is a later increment.
-   (material         :initarg :material :initform nil :reader shape-material))
-  (:documentation "A GEOMETRY placed in the world by an affine transform."))
-
-(defmethod initialize-instance :after ((s shape) &key)
-  (let* ((m (shape-world-from-local s))
-         (g (shape-geometry s)))
-    (setf (slot-value s 'local-from-world) (mat4-inverse m)
-          ;; Bounds computed once here rather than per query: a BVH build will
-          ;; read every shape's bounds repeatedly without re-deriving them.
-          ;;
-          ;; An infinite geometry (e.g. a ground plane) stays infinite under any
-          ;; affine transform, so we take its local bounds as-is rather than
-          ;; mapping the corners: transforming an unbounded box would compute
-          ;; 0 * inf = NaN (and trap under SBCL).  Such shapes are kept out of
-          ;; the BVH and tested directly anyway, so a clean unbounded box here
-          ;; is both correct and construction-safe.
-          (slot-value s 'bounds) (if (is-infinite-p g)
-                                     (local-bounds g)
-                                     (aabb-transformed (local-bounds g) m)))))
+;;; A struct, not a class: every ray reads LOCAL-FROM-WORLD and GEOMETRY of every
+;;; shape, and a struct accessor is one inline load where a CLOS reader is a
+;;; generic-function call.
+(defstruct (shape (:constructor %make-shape
+                      (world-from-local local-from-world bounds geometry material))
+                  (:copier nil))
+  "A GEOMETRY placed in the world by an affine transform."
+  (world-from-local nil :type mat4 :read-only t)
+  ;; Derived once in MAKE-SHAPE — a SHAPE never moves after construction, so
+  ;; its inverse and world-space bounds are fixed.
+  (local-from-world nil :type mat4 :read-only t)
+  (bounds           nil :type aabb :read-only t)
+  (geometry         nil :read-only t)
+  ;; Untyped: MATERIAL is defined in a later file.
+  (material         nil :read-only t))
 
 (defun make-shape (world-from-local geometry &optional material)
   "Place GEOMETRY into the world at WORLD-FROM-LOCAL (a mat4), with the given
 opaque MATERIAL.  The Common Lisp analog of `Shape::new`."
-  (make-instance 'shape :world-from-local world-from-local
-                        :geometry geometry
-                        :material material))
+  (%make-shape world-from-local
+               (mat4-inverse world-from-local)
+               ;; Bounds computed once here rather than per query: a BVH build
+               ;; will read every shape's bounds repeatedly without re-deriving
+               ;; them.
+               ;;
+               ;; An infinite geometry (e.g. a ground plane) stays infinite
+               ;; under any affine transform, so we take its local bounds as-is
+               ;; rather than mapping the corners: transforming an unbounded box
+               ;; would compute 0 * inf = NaN (and trap under SBCL).  Such
+               ;; shapes are kept out of the BVH and tested directly anyway, so
+               ;; a clean unbounded box here is both correct and
+               ;; construction-safe.
+               (if (is-infinite-p geometry)
+                   (local-bounds geometry)
+                   (aabb-transformed (local-bounds geometry) world-from-local))
+               geometry
+               material))
 
 (defun shape-infinite-p (s)
   "True when S's geometry is unbounded (e.g. an infinite plane), so it should
