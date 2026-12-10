@@ -125,6 +125,8 @@ on a miss."
     (when lh
       (shape-finish-hit s lh))))
 
+(declaim (ftype (function (shape ray single-float single-float) boolean)
+                shape-occluded))
 (defun shape-occluded (s ray t-min t-max)
   "Any-hit query against shape S over the parameter range (T-MIN, T-MAX).
 T-MIN/T-MAX are in the world ray's parameterization; they pass through to the

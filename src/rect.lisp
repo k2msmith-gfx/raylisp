@@ -41,15 +41,15 @@
               (%miss)))
         (%miss))))
 
+(declaim (inline %rect-occluded-local))
 (defun %rect-occluded-local (ray t-min t-max)
-  (let* ((o (ray-origin ray))
-         (d (ray-direction ray))
-         (dy (vec3-y d)))
+  (declare (type single-float t-min t-max))
+  (with-ray-components (ox oy oz dx dy dz) ray
     (when (>= (abs dy) 1e-6)
-      (let ((tt (/ (- (vec3-y o)) dy)))
+      (let ((tt (/ (- oy) dy)))
         (and (> tt t-min) (< tt t-max)
-             (<= (abs (+ (vec3-x o) (* (vec3-x d) tt))) 1.0f0)
-             (<= (abs (+ (vec3-z o) (* (vec3-z d) tt))) 1.0f0))))))
+             (<= (abs (+ ox (* dx tt))) 1.0f0)
+             (<= (abs (+ oz (* dz tt))) 1.0f0))))))
 
 (defun %rect-local-bounds ()
   (aabb (vec3 -1.0f0 (- +rect-bounds-thickness+) -1.0f0)

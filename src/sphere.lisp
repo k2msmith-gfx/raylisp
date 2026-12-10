@@ -43,7 +43,9 @@
                   (%miss))))
           (%miss)))))
 
+(declaim (inline %sphere-occluded-local))
 (defun %sphere-occluded-local (ray t-min t-max)
+  (declare (type single-float t-min t-max))
   ;; Same quadratic as INTERSECT-LOCAL, but we never build a LOCAL-HIT and we
   ;; check both roots, short-circuiting on the first one in range (handles
   ;; self-shadowing through the back face).

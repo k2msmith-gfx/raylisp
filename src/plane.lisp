@@ -41,12 +41,14 @@
               (%miss)))
         (%miss))))
 
+(declaim (inline %plane-occluded-local))
 (defun %plane-occluded-local (ray t-min t-max)
+  (declare (type single-float t-min t-max))
   ;; Plane intersection is already O(1) — a single divide; occlusion just skips
   ;; building the LOCAL-HIT.
-  (let ((dy (vec3-y (ray-direction ray))))
+  (with-ray-components (ox oy oz dx dy dz) ray
     (when (>= (abs dy) 1e-6)
-      (let ((tt (/ (- (vec3-y (ray-origin ray))) dy)))
+      (let ((tt (/ (- oy) dy)))
         (and (> tt t-min) (< tt t-max))))))
 
 (defun %plane-local-bounds ()

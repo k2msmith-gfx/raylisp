@@ -21,6 +21,7 @@
 ;; so a shadow ray doesn't immediately self-hit its origin surface through
 ;; floating-point error.  Too small -> "shadow acne"; too large -> the shadow
 ;; detaches ("Peter Panning").  1e-3 sits comfortably in the middle at our scale.
+(declaim (type single-float +shadow-t-min+))
 (defparameter +shadow-t-min+ 1e-3
   "Near cutoff for shadow rays, to avoid self-shadowing at the hit point.")
 

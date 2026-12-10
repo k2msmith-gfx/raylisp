@@ -72,7 +72,9 @@ taken as floats already in hand, so picking one reads no memory."
                 (2 (values tt 0.0f0 0.0f0 sign)))))
           (%miss)))))
 
+(declaim (inline %cuboid-occluded-local))
 (defun %cuboid-occluded-local (ray t-min t-max)
+  (declare (type single-float t-min t-max))
   ;; Same slab intersection, but we never need the face or exact crossing —
   ;; only whether something solid lies across the query window.  Float traps are
   ;; the caller's responsibility (see %CUBOID-INTERSECT-LOCAL).
@@ -124,9 +126,13 @@ convenience face of %GEOMETRY-HIT; the renderer uses the scalar kernel."
     (when (> tt 0.0f0)
       (local-hit tt (ray-at ray tt) (vec3 nx ny nz)))))
 
+(declaim (inline occluded-local))
 (defun occluded-local (geometry ray t-min t-max)
   "Any-hit query: is there any intersection of RAY with GEOMETRY at a parameter
-t strictly inside (T-MIN, T-MAX)?  Cheaper than INTERSECT-LOCAL for shadow rays."
+t strictly inside (T-MIN, T-MAX)?  Cheaper than INTERSECT-LOCAL for shadow rays.
+Inline, with the four kernels inline in turn, so SHAPE-OCCLUDED compiles to one
+function with the range held as raw floats."
+  (declare (type single-float t-min t-max))
   (etypecase geometry
     (sphere (%sphere-occluded-local ray t-min t-max))
     (plane  (%plane-occluded-local ray t-min t-max))

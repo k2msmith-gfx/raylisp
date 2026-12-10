@@ -87,6 +87,8 @@ HIT, or NIL on a full miss.  The allocating convenience face of %SCENE-HIT."
     (when shape
       (hit tt (vec3 px py pz) (vec3 nx ny nz) (shape-material shape)))))
 
+(declaim (ftype (function (scene ray single-float single-float) boolean)
+                scene-occluded))
 (defun scene-occluded (scene ray t-min t-max)
   "True when ANY shape in SCENE intersects RAY at a parameter t in
 (T-MIN, T-MAX).  Used for shadow rays: we only care that something blocks the
