@@ -4,3 +4,5 @@
 /system-index.txt
 # Rendered demo output
 *.ppm
+# macOS
+.DS_Store

@@ -1,8 +1,10 @@
 ;;;; examples/bench.lisp
 ;;;;
 ;;;; Render-time benchmark, the Lisp counterpart to the Rust `ray` binary's
-;;;; timed `main` (src/main.rs): render the shared DEMO-SCENE at 1280x720, time
-;;;; only the render loop, and report megapixels/second.
+;;;; timed `main`: render the shared DEMO-SCENE at 1280x720, time only the
+;;;; render loop, and report megapixels/second, megabytes allocated and time
+;;;; spent in the garbage collector.  This is the script behind the figures in
+;;;; docs/performance-history.md.
 ;;;;
 ;;;; Run from the repo root with:
 ;;;;
@@ -12,9 +14,10 @@
 ;;;;   * We PROCLAIM (optimize speed) *before* loading, then force a recompile,
 ;;;;     so the whole system is compiled under the fast policy (the project's
 ;;;;     default, safe policy is much slower).
-;;;;   * raylisp's RENDER is a serial pixel loop; the Rust RENDER is Rayon-
-;;;;     parallel across all cores.  Compare against the Rust binary run with
-;;;;     RAYON_NUM_THREADS=1 for a single-core, apples-to-apples number.
+;;;;   * Each figure is the best of five renders, after one warm-up render.
+;;;;   * "serial" is RENDER, one thread: compare it against the Rust binary run
+;;;;     with RAYON_NUM_THREADS=1.  "parallel" is RENDER-PARALLEL, row-striped
+;;;;     across every online CPU: compare it against the Rust binary's default.
 
 (proclaim '(optimize (speed 3) (safety 1) (debug 0)))
 
@@ -24,23 +27,42 @@
 
 (in-package #:raylisp)
 
+(defun time-one (fn pixels)
+  "Call FN once; return (Mpix/s seconds MB-consed GC-seconds)."
+  (let* ((bytes0 (sb-ext:get-bytes-consed))
+         (gc0    sb-ext:*gc-run-time*)
+         (start  (get-internal-real-time)))
+    (funcall fn)
+    (let ((elapsed (/ (- (get-internal-real-time) start)
+                      (float internal-time-units-per-second 1.0d0))))
+      (list (/ pixels elapsed 1.0d6)
+            elapsed
+            (/ (- (sb-ext:get-bytes-consed) bytes0) 1.0d6)
+            (/ (- sb-ext:*gc-run-time* gc0)
+               (float internal-time-units-per-second 1.0d0))))))
+
+(defun best-of (n label fn pixels)
+  "Run FN N times and print the fastest run's figures under LABEL."
+  (let ((best nil))
+    (dotimes (i n)
+      (let ((r (time-one fn pixels)))
+        (when (or (null best) (> (first r) (first best))) (setf best r))))
+    (format t "~&~10A ~6,2F Mpix/s  ~6,3F s  ~8,1F MB consed  ~5,3F s GC~%"
+            label (first best) (second best) (third best) (fourth best))
+    (first best)))
+
 (defun run-bench (&key (width 1280) (height 720)
                        (path "examples/demo.ppm"))
-  "Render DEMO-SCENE at WIDTH x HEIGHT, timing only RENDER, and report Mpix/s."
-  (let* ((film  (film width height))
-         (scene (demo-scene (film-aspect film)))
+  "Render DEMO-SCENE at WIDTH x HEIGHT, serially and in parallel, timing only
+the render, then write the image to PATH."
+  (let* ((film   (film width height))
+         (scene  (demo-scene (film-aspect film)))
          (pixels (* width height)))
-    ;; Time only the render loop, matching the Rust harness.
-    (let* ((start   (get-internal-real-time))
-           (_       (render scene film))
-           (elapsed (/ (- (get-internal-real-time) start)
-                       (float internal-time-units-per-second 1.0d0)))
-           (mpix/s  (/ (/ pixels elapsed) 1.0d6)))
-      (declare (ignore _))
-      (format t "~&rendered ~Dx~D (~D px) in ~,3Fs (~,2F Mpix/s)~%"
-              width height pixels elapsed mpix/s)
-      (film-save-ppm film path)
-      (format t "wrote ~A~%" path)
-      mpix/s)))
+    (render scene film)                 ; warm-up
+    (best-of 5 "serial"   (lambda () (render scene film)) pixels)
+    (best-of 5 "parallel" (lambda () (render-parallel scene film)) pixels)
+    (render scene film)
+    (film-save-ppm film path)
+    (format t "wrote ~A~%" path)))
 
 (run-bench)

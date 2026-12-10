@@ -1,0 +1,119 @@
+# raylisp POC: performance history
+
+10 December 2026
+
+The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.45× slower on one core (1.12 to 5.17 Mpix/s), and from 24× to 1.6× slower on all cores, in five steps on 10 December 2026. The rendered image stayed byte-identical throughout.
+
+## Background
+
+raylisp is a Common Lisp port of a subset of the Rust `ray` renderer, written in pure SBCL to compare the two languages on the same workload. It was built on 30 July 2026 with hand-rolled single-float maths, four primitives (sphere, plane, rectangle, cuboid), a recursive integrator and a row-striped parallel renderer.
+
+The first benchmark, on 2 August on an x86-64 machine, put Lisp 2.5× behind Rust on one core and 5.5× behind on twelve. The parallel render allocated 966 MB per frame and was limited by the garbage collector. The POC stopped there, and `ray` continued as a Rust kernel with a Scheme scene language.
+
+The December work was prompted by a Reddit reply to a post about that result. The reply argued that fully type-declared, unboxed SBCL code should reach about 0.9 of C or Rust speed.
+
+### How it was measured
+
+- **Machine:** Apple M4 Pro, 12 cores (8 performance, 4 efficiency), SBCL 2.6.4 on arm64.
+- **Workload:** the demo scene (9 shapes, 3 lights) at 1280×720, best of 5 renders, in megapixels per second.
+- **Rust baseline:** `ray` at commit `a36e0138` (31 July 2026), same scene, same machine: 7.5 Mpix/s on one core and about 61 on all cores.
+- **Correctness:** after every step the 328 unit checks passed and the output image was compared byte for byte with the image from before the work.
+
+![The demo scene: glass, mirror and matte spheres, a cuboid and a rectangle on a ground plane under three lights](demo-scene.png)
+
+The benchmark render: the demo scene at 1280×720, as produced after step 5. It is byte-identical to the render from the July baseline.
+
+To reproduce the Lisp figures, run `sbcl --non-interactive --load examples/bench.lisp` from the repository root. The Rust figures cannot be reproduced from this repository: `ray` is private.
+
+The comparison is not exactly like for like: the Rust renderer uses a bounding-volume hierarchy and the Lisp one tests every shape. With 9 shapes this was judged a small effect, and it was not measured.
+
+## Performance at each step
+
+The last step, which touched the least-suspected code, gave the largest gain: 81% on one core.
+
+| Step | Serial (Mpix/s) | Serial gain | Parallel (Mpix/s) | Allocated per frame | Rust lead, serial | Rust lead, parallel | Commit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| July baseline | 1.12 |  | 2.53 | 3,962 MB | 6.7× | 24× | `47bb4bd` |
+| 1. Zero allocation | 1.85 | +65% | 14.0 | 0 MB | 4.1× | 4.4× | `674d982` |
+| 2. Read-once kernels | 1.98 | +7% | 15.3 | 0 MB | 3.8× | 4.0× | `674d982` |
+| 3. `shape` as a struct | 2.61 | +32% | 19.3 | 0 MB | 2.9× | 3.2× | `043dfc9` |
+| 4. Typed shadow-ray path | 2.85 | +9% | 22 | 0 MB | 2.6× | 2.8× | `4b74f93` |
+| 5. Read-once ray transform | 5.17 | +81% | 37.5 | 0 MB | 1.45× | 1.6× | `d026ef2` |
+| Rust `ray`, for reference | 7.5 |  | 61 |  |  |  | `a36e0138` |
+
+Steps 1 and 2 went into one commit. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
+
+## What each step changed
+
+### 1. Zero allocation
+
+Two changes were needed together; neither was enough alone.
+
+| Change | Serial (Mpix/s) | Parallel (Mpix/s) | Allocated per frame |
+| --- | --- | --- | --- |
+| Neither (baseline) | 1.12 | 2.53 | 3,962 MB |
+| Stack-allocation fix only | 1.33 | 5.03 | 981 MB |
+| Scalar returns only | 1.67 | 6.20 | 3,387 MB |
+| Both | 1.85 | 14.0 | 0 MB |
+
+- **Scalar returns:** hits, colours and directions cross function boundaries as multiple values, which travel in registers. A struct returned from a function has to be allocated on the heap.
+- **Stack-allocation fix:** on arm64, SBCL silently ignores a `dynamic-extent` declaration for any struct whose slots are declared `single-float`. The roughly 20 stack-allocation declarations from July were doing nothing on this machine, with no compiler note. Leaving the `vec3` slots untyped fixed it, at no boxing cost, because a single-float is an immediate value on 64-bit SBCL.
+
+The parallel gain was 5.5× because the garbage collector stops every thread, so allocation was what capped the scaling.
+
+### 2. Read-once kernels
+
+SBCL does not remember that it has already loaded a struct slot. The sphere test loaded its six inputs 30 times where Rust loaded them 6 times. Binding each component to a local once cut the isolated sphere test from 6.05 ns to 4.34 ns, against 1.87 ns for Rust. In the full render that was worth 7%.
+
+### 3. `shape` as a struct
+
+`shape` was a CLOS class, so each slot read was a generic-function call, made for every shape on every ray. As a struct, each read is one inline load. The profile had put the reader calls at about 10% of the time; the gain was 32%.
+
+### 4. Typed shadow-ray path
+
+The shadow-ray range (`t-min`, `t-max`) was undeclared, so its comparisons went through generic arithmetic, and each shape cost a dispatch call. Declaring the range as `single-float` and inlining the four occlusion tests removed both.
+
+### 5. Read-once ray transform
+
+For every shape, the ray was transformed into the shape's local space, written into a stack-allocated ray, and then read straight back by the intersection test. Each write tagged the float and each read untagged it. The transform now hands six floats to the test in registers, the twelve matrix elements are loaded once, and the world ray is read once per ray, not once per shape. After this step there is no `vec3` or `ray` object on the hot path between the camera and the shader.
+
+## Fable's guesses against the measurements
+
+Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of ten predictions, three held, four were partly right and three were wrong.
+
+| # | Guess | What the measurement showed | Verdict |
+| --- | --- | --- | --- |
+| 1 | Allocation of hit records is the main bottleneck; removing it gives a modest serial gain and a large parallel one. | Serial +65%, parallel 5.5× faster, allocation down to zero. | Right |
+| 2 | The existing `dynamic-extent` declarations are working, so only values that escape a function still allocate. | On arm64 they were all silently ignored. Scalar returns alone still left 3,387 MB per frame. Found only by measuring bytes allocated per call. | Wrong |
+| 3 | Compiler policy is exhausted: `(safety 0)` will not help. | The sphere test went from 6.05 ns to 5.73 ns. | Right |
+| 4 | Rust's vector library uses SIMD, so part of the gap is fundamental. | glam's `Vec3` is scalar. The Rust sphere test contained no vector instructions. | Wrong |
+| 5 | Repeated slot loads in the intersection kernels are a main cost. | The mechanism was real (30 loads against 6), but the kernels were a small share of a frame: +7%. | Partly right |
+| 6 | Applying read-once to the transform and shaders will give more gains of about that size, not a jump. | The transform alone gave +81%, the largest step of all. | Wrong |
+| 7 | CLOS reader calls on `shape` are about 10% of the time, so a struct is worth about 10%. | Right target, but the gain was +32%. | Partly right |
+| 8 | The untyped shadow-ray path costs about 5 to 6%. | +9%. | Right |
+| 9 | Steps 3 and 4 together will bring the Rust lead from 3.8× to perhaps 3.2×. | They brought it to 2.6×. | Partly right |
+| 10 | About 80% of the time is ordinary float code that SBCL compiles two to three times worse than LLVM, spread across the whole loop and fixable only one function at a time. | SBCL's lack of scalar replacement was the right diagnosis. The cost was not spread out: one hand-off between the transform and the intersection test held nearly half the frame time. | Partly right |
+
+Guess 3 counts as right because a 5% change on one kernel is within what the earlier whole-frame test called no difference.
+
+### The Reddit claim
+
+Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 5 the renderer is at 0.69 of Rust on one core. The claim is not confirmed, but Fable's pessimism was overstated, and the reply's advice (keep the hot path unboxed) is what every one of the five steps did.
+
+## The pattern in the misses
+
+From step 3 onward every magnitude error ran the same way: Fable underestimated the gain, by up to three times on the struct change and by an order of magnitude on the transform.
+
+- **Profile shares understate the gain.** Removing a call does more than save the call. A struct accessor also tells the compiler the slot's type, which speeds up the code that follows it (Fable's explanation for the 32%; it was not confirmed in the machine code). A profile shows where time is spent, not what the surrounding code could become.
+- **The profile could not name the hot functions.** On arm64 the statistical profiler reported the three largest entries as unknown functions. Fable inferred what they were from call totals and reasoned from there, which is one reason the transform hand-off went unseen.
+- **A local measurement was generalised.** The isolated sphere test ran 3.2× slower than Rust's, and Fable applied that ratio to the whole frame. The frame's real cost sat between the functions, where no isolated benchmark was looking.
+- **Two wrong beliefs were inherited, not checked.** That stack allocation was working, and that glam uses SIMD, were both carried over from the August notes. Each fell to a direct look: bytes allocated per call, and the Rust machine code.
+
+The guesses that held were the ones made straight from a measurement of the thing in question. The ones that failed were extrapolations from a measurement of something nearby.
+
+### Not measured
+
+- **Bounding-volume hierarchy:** Fable judged its absence unimportant with 9 shapes. No test was run.
+- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 5 the estimate no longer rests on current numbers.
+- **Remaining gap:** where the last 1.45× goes has not been profiled. The shaders and the recursive integrator still build `vec3` objects on the stack.
+- **Other scenes and x86-64:** every December figure is from one scene on one arm64 machine.

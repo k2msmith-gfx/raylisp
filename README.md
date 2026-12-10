@@ -1,12 +1,32 @@
 # raylisp
 
-An experimental raytracer written in **Common Lisp** (SBCL), developed
-interactively from Doom Emacs + Sly.
+An experimental ray tracer written in **Common Lisp** (SBCL): a port of a subset
+of `ray`, a Rust renderer, made to compare the two languages on the same
+workload.
 
-This is a spike / playground — the companion to [`ray`](../ray) — starting from a
-bare vector library and growing outward.
+`ray` is a private project, so it is not linked here. Source comments of the
+form "mirrors `~/devel/ray/src/...`" name the Rust file each Lisp file was
+ported from.
 
-## Demo
+![The demo scene: matte, glass, mirror and glossy spheres, a cuboid and a rectangle on a ground plane](docs/demo-scene.png)
+
+## Performance
+
+On an Apple M4 Pro, rendering the scene above at 1280×720, raylisp reaches
+5.17 Mpix/s on one core against 7.5 for the Rust renderer, and about 37.5
+against about 61 on all twelve cores. It started 6.7× and 24× behind.
+[`docs/performance-history.md`](docs/performance-history.md) records each
+optimisation step, what it gained, and which predictions about the bottlenecks
+turned out right or wrong.
+
+Run the benchmark yourself (serial and parallel, best of five; writes
+`examples/demo.ppm`):
+
+```sh
+sbcl --non-interactive --load examples/bench.lisp
+```
+
+## A smaller example
 
 ![A red sphere on a gray ground plane, lit from the upper-right, against a blue sky gradient](examples/sphere.png)
 
@@ -39,8 +59,8 @@ anywhere in the tree.
 For Sly to use the flake's SBCL (with `alexandria` and `CL_SOURCE_REGISTRY`),
 Emacs must launch it *inside* the dev-shell environment. Two ways:
 
-- **direnv (recommended):** enable Doom's `:tools direnv` module (it is
-  currently commented out in `init.el`), then `direnv allow` here. `M-x sly`
+- **direnv (recommended):** enable Doom's `:tools direnv` module in your
+  `init.el`, then `direnv allow` here. `M-x sly`
   from any project file then inherits the flake env automatically.
 - **Or launch Emacs from the shell:** `nix develop` then start Emacs from that
   shell, so the whole session inherits the env.
@@ -95,18 +115,27 @@ src/quat.lisp      quaternion: from-axis-angle
 src/mat4.lisp      column-major 4x4 matrix (translate/scale/quat, inverse, normal)
 src/ray.lisp       ray: origin + direction, ray-at, ray-transform, print-object
 src/aabb.lisp      axis-aligned bounding box (corners, transform, slab hit)
-src/geometry.lisp  the Geometry protocol (CLOS generics) + hit/local-hit records
+src/geometry.lisp  hit/local-hit records + the scalar-kernel conventions
 src/sphere.lisp    canonical unit sphere (intersect/occlude/bounds)
 src/plane.lisp     canonical infinite xz-plane (the first unbounded geometry)
-src/shape.lisp     places a Geometry in the world by an affine transform
+src/rect.lisp      canonical unit square in the xz-plane
+src/cuboid.lisp    canonical unit box + the dispatch over all four primitives
+src/shape.lisp     places a geometry in the world by an affine transform
 src/color.lisp     Color = Vec3 alias (linear RGB) + +black+
 src/camera.lisp    pinhole camera: viewport ray generation
 src/film.lisp      image buffer + binary PPM (P6) file output
-src/light.lisp     point light: position + intensity
+src/light.lisp     point light and spotlight
 src/material.lisp  surface material: albedo/specular/shininess + shader ref
 src/scene.lisp     camera + shapes + lights + sky gradient; intersect/occlude
-src/shader.lisp    shader protocol: normal-as-color + lambertian (shadows)
-src/render.lisp    the render loop: per-pixel camera ray -> radiance -> film
-examples/sphere.lisp  standalone demo scene (renders the image above)
+src/shader.lisp    shaders: normal-as-color, lambertian, phong, blinn-phong (with shadow rays)
+src/render.lisp    serial and parallel render loops; recursive radiance
+src/scenes.lisp    the built-in demo scene (the benchmark workload)
+examples/sphere.lisp  standalone demo scene (the smaller example above)
+examples/bench.lisp   the benchmark: serial + parallel, Mpix/s and allocation
+docs/              the performance write-up and the benchmark render
 tests/             FiveAM suites (one file per source module)
 ```
+
+## License
+
+MIT; see [`LICENSE`](LICENSE).
