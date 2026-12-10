@@ -2,7 +2,7 @@
 
 10 December 2026
 
-The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.40× slower on one core (1.12 to 5.36 Mpix/s), and from 24× to 1.55× slower on all cores, in six steps on 10 December 2026. The rendered image stayed byte-identical throughout.
+The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.40× slower on one core (1.12 to 5.36 Mpix/s), and from 24× to 1.4× slower on all cores, in seven steps on 10 December 2026. The rendered image stayed byte-identical throughout.
 
 ## Background
 
@@ -40,6 +40,7 @@ Step 5, which touched the least-suspected code, gave the largest gain: 81% on on
 | 4. Typed shadow-ray path | 2.85 | +9% | 22 | 0 MB | 2.6× | 2.8× | `4b74f93` |
 | 5. Read-once ray transform | 5.17 | +81% | 37.5 | 0 MB | 1.45× | 1.6× | `d026ef2` |
 | 6. Scalar hit lift | 5.36 | +4% | 39 | 0 MB | 1.40× | 1.55× | `741a0e7` |
+| 7. Atomic row counter | 5.36 |  | 43 | 0 MB | 1.40× | 1.4× | `3500da7` |
 | Rust `ray`, for reference | 7.5 |  | 61 |  |  |  | `a36e0138` |
 
 Steps 1 and 2 went into one commit. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
@@ -84,9 +85,22 @@ Once the closest shape is known, its hit point and normal are lifted from the sh
 
 After this step there is no `vec3` or `ray` object on the hot path between the camera and the shader.
 
+### 7. Atomic row counter
+
+The parallel renderer gave each worker a fixed share of the rows, so the frame waited for the slowest worker (the four efficiency cores) while the others sat idle. Each worker now claims the next unrendered row from a shared atomic counter. This changes only the parallel figure.
+
+| Frame size | Fixed shares (Mpix/s) | Atomic counter (Mpix/s) | Gain |
+| --- | --- | --- | --- |
+| 1280×720 | 39.7 | 43.3 | +9% |
+| 3840×2160 | 42.7 | 44.1 | +3% |
+
+These are best of 15, measured back to back. Twelve cores now give about 8.3 times the one-core speed, against 8.1 for Rust. The gain is smaller on a larger frame, and most of it comes from the efficiency cores, so a machine whose cores are all alike should see less.
+
+By the time of this step the machine was running about 4% slower than earlier in the day (step 6 re-measured at 5.15 Mpix/s serial). The table above keeps each step's figure as first measured; the gains were each checked back to back.
+
 ## Fable's guesses against the measurements
 
-Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of eleven predictions, four held, four were partly right and three were wrong.
+Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of twelve predictions, five held, four were partly right and three were wrong.
 
 | # | Guess | What the measurement showed | Verdict |
 | --- | --- | --- | --- |
@@ -101,12 +115,13 @@ Fable (the Claude model doing the work) was usually right about which mechanism 
 | 9 | Steps 3 and 4 together will bring the Rust lead from 3.8× to perhaps 3.2×. | They brought it to 2.6×. | Partly right |
 | 10 | About 80% of the time is ordinary float code that SBCL compiles two to three times worse than LLVM, spread across the whole loop and fixable only one function at a time. | SBCL's lack of scalar replacement was the right diagnosis. The cost was not spread out: one hand-off between the transform and the intersection test held nearly half the frame time. | Partly right |
 | 11 | The hit lift repeats step 5's pattern but runs once per ray, so the gain will be much smaller. | +4%. | Right |
+| 12 | Fixed row shares let the efficiency cores hold up the frame; pulling rows from a shared counter will close most of the parallel scaling gap. | Scaling went from about 7.5× to 8.3× on twelve cores, past Rust's 8.1×. Fable did not predict that the gain would shrink to 3% at 4K. | Right |
 
 Guess 3 counts as right because a 5% change on one kernel is within what the earlier whole-frame test called no difference.
 
 ### The Reddit claim
 
-Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 6 the renderer is at 0.71 of Rust on one core. The claim is not confirmed, but Fable's pessimism was overstated, and the reply's advice (keep the hot path unboxed) is what every one of the six steps did.
+Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 6 the renderer is at 0.71 of Rust on one core. The claim is not confirmed, but Fable's pessimism was overstated, and the reply's advice (keep the hot path unboxed) is what each of the first six steps did.
 
 ## The pattern in the misses
 
