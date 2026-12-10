@@ -2,7 +2,7 @@
 
 10 December 2026
 
-The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.18× slower on one core (1.12 to 6.34 Mpix/s), and from 24× to 1.15× slower on all cores, in eight steps on 10 December 2026. The rendered image stayed byte-identical throughout.
+The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.09× slower on one core (1.12 to 6.90 Mpix/s), and from 24× to 1.09× slower on all cores, in nine steps on 10 December 2026. The rendered image stayed byte-identical throughout.
 
 ## Background
 
@@ -21,7 +21,7 @@ The December work was prompted by a Reddit reply to a post about that result. Th
 
 ![The demo scene: glass, mirror and matte spheres, a cuboid and a rectangle on a ground plane under three lights](demo-scene.png)
 
-The benchmark render: the demo scene at 1280×720, as produced after step 8. It is byte-identical to the render from the July baseline.
+The benchmark render: the demo scene at 1280×720, as produced after step 9. It is byte-identical to the render from the July baseline.
 
 To reproduce the Lisp figures, run `sbcl --non-interactive --load examples/bench.lisp` from the repository root. The Rust figures cannot be reproduced from this repository: `ray` is private.
 
@@ -42,6 +42,7 @@ Step 5, which touched the least-suspected code, gave the largest gain: 81% on on
 | 6. Scalar hit lift | 5.36 | +4% | 39 | 0 MB | 1.40× | 1.55× | `741a0e7` |
 | 7. Atomic row counter | 5.36 |  | 43 | 0 MB | 1.40× | 1.4× | `3500da7` |
 | 8. Scalar shaders and integrator | 6.34 | +24% | 53 | 0 MB | 1.18× | 1.15× | `4d5a21b` |
+| 9. Block compilation | 6.90 | +6% | 56 | 0 MB | 1.09× | 1.09× | `275a066` |
 | Rust `ray`, for reference | 7.5 |  | 61 |  |  |  | `a36e0138` |
 
 Steps 1 and 2 went into one commit. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
@@ -119,9 +120,24 @@ Step 8 left the hot path passing every vector as three separate float arguments,
 
 LLVM takes small structs apart into registers by itself (scalar replacement). SBCL does not, and steps 5, 6 and 8 were that transformation done by hand. The macros are the same transformation written once, as a library.
 
+### 9. Block compilation
+
+An ordinary Lisp call goes through the function's name, so that the function can be redefined in a running image, and passes all but its first few arguments through memory. Block compilation compiles a group of functions as one unit: calls among them jump straight to the code and pass floats in registers. In exchange, those functions can no longer be redefined one at a time.
+
+| Variant | Serial (Mpix/s) | Parallel (Mpix/s) |
+| --- | --- | --- |
+| After step 8, re-measured | 6.5 | 52.4 |
+| Shader file and integrator file each a block | 6.67 | 54.1 |
+| Every source file its own block | 6.71 | 55.0 |
+| Scene queries, shaders and integrator in one block | 6.90 | 56 |
+
+A block cannot span files in SBCL, so the last variant, the one adopted, folds `scene.lisp` and `shader.lisp` into `render.lisp`. SBCL 2.6.4 also ignores block-compilation declarations unless the build turns them on, with no warning; the first runs of this experiment measured nothing for that reason.
+
+Block compilation and inlining do the same job here. With the scene queries neither inlined nor in a block, serial was 5.94; in a block alone 6.54; inlined alone 6.5; both 6.9.
+
 ## Fable's guesses against the measurements
 
-Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of thirteen predictions, six held, four were partly right and three were wrong.
+Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of fourteen predictions, six held, five were partly right and three were wrong.
 
 | # | Guess | What the measurement showed | Verdict |
 | --- | --- | --- | --- |
@@ -138,12 +154,13 @@ Fable (the Claude model doing the work) was usually right about which mechanism 
 | 11 | The hit lift repeats step 5's pattern but runs once per ray, so the gain will be much smaller. | +4%. | Right |
 | 12 | Fixed row shares let the efficiency cores hold up the frame; pulling rows from a shared counter will close most of the parallel scaling gap. | Scaling went from about 7.5× to 8.3× on twelve cores, past Rust's 8.1×. Fable did not predict that the gain would shrink to 3% at 4K. | Right |
 | 13 | The shaders and integrator are probably the largest share left. Fable gave no figure, saying its estimates had been too low since step 3. | +24%, the third-largest step. | Right |
+| 14 | Block compilation is worth a few per cent at most, because inlining the shaders into the integrator had gained nothing. | +3% with a block per file, +6% once the hot path shared one block. | Partly right |
 
 Guess 3 counts as right because a 5% change on one kernel is within what the earlier whole-frame test called no difference.
 
 ### The Reddit claim
 
-Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 8 the renderer is at 0.85 of Rust on one core. The claim of 0.9 is nearly met, Fable's pessimism was wrong, and the reply's advice (keep the hot path unboxed) is what every step but the seventh did.
+Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 9 the renderer is at 0.92 of Rust on one core, on this one scene. The claim of 0.9 is met, Fable's pessimism was wrong, and the reply's advice (keep the hot path unboxed) is what every step but the seventh and ninth did.
 
 ## The pattern in the misses
 
@@ -159,6 +176,6 @@ The guesses that held were the ones made straight from a measurement of the thin
 ### Not measured
 
 - **Bounding-volume hierarchy:** Fable judged its absence unimportant with 9 shapes. No test was run.
-- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 8 the estimate no longer rests on current numbers.
-- **Remaining gap:** where the last 1.18× goes has not been profiled.
+- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 9 the estimate no longer rests on current numbers.
+- **Remaining gap:** where the last 1.09× goes has not been profiled.
 - **Other scenes and x86-64:** every December figure is from one scene on one arm64 machine.
