@@ -2,7 +2,7 @@
 
 10 December 2026
 
-The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.03× slower on one core (1.12 to about 7.0 Mpix/s), and from 24× to 1.09× slower on all cores, in ten steps on 10 December 2026. The rendered image stayed byte-identical throughout.
+The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.03× slower on one core (1.12 to about 7.0 Mpix/s), and from 24× to 1.05× slower on all cores, in ten steps on 10 December 2026. The rendered image stayed byte-identical throughout.
 
 ## Background
 
@@ -44,10 +44,10 @@ Step 5, which touched the least-suspected code, gave the largest gain: 81% on on
 | 7. Atomic row counter | 5.36 |  | 43 | 0 MB | 1.40× | 1.4× | `3500da7` |
 | 8. Scalar shaders and integrator | 6.34 | +24% | 53 | 0 MB | 1.18× | 1.15× | `4d5a21b` |
 | 9. Block compilation | 6.6 | +6% | 55 | 0 MB | 1.13× | 1.18× | `275a066` |
-| 10. Shapes scanned by type | 7.0 | +11% | 58 | 0 MB | 1.03× | 1.09× | `c3fa535` |
+| 10. Shapes scanned by type | 7.1 | +11% | 62 | 0 MB | 1.03× | 1.05× | `c3fa535` |
 | Rust `ray`, for reference | 7.5 |  | 61 to 65 |  |  |  | `a36e0138` |
 
-Steps 1 and 2 went into one commit. Each gain was measured back to back against the step before it; the absolute figures were taken at different times of day on a machine that was not always idle, so they do not all divide out exactly. The rows for steps 9 and 10 are the side-by-side figures. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
+Steps 1 and 2 went into one commit. Each gain was measured back to back against the step before it; the absolute figures were taken at different times of day on a machine that was not always idle, so they do not all divide out exactly. The rows for steps 9 and 10 are the side-by-side figures; step 10's are from the quiet-machine runs described under "Tried and not adopted". Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
 
 ## What each step changed
 
@@ -153,9 +153,22 @@ Two changes to the innermost loop, which tests every shape against every ray.
 
 All three columns were run alternately in the same minutes while the other job was still holding a core, which is why Rust reads 7.22 here and not 7.50.
 
+### Tried and not adopted: `(safety 0)`
+
+The renderer is built at `(safety 1)`, where compiled code still checks struct types, array bounds and argument counts and signals a Lisp error when one fails. At `(safety 0)` those checks are left out, and a false declaration corrupts memory silently, as undefined behaviour does in C.
+
+| | Rust | Lisp, `(safety 1)` | Lisp, `(safety 0)` on the hot files |
+| --- | --- | --- | --- |
+| Serial (Mpix/s) | 7.32 | 7.11 | 7.40 |
+| Parallel (Mpix/s) | 65.4 | 62 | 63.9 |
+
+These were run alternately on a quiet machine, with the image unchanged and all 328 checks passing. At `(safety 0)` Lisp is about 1% ahead of Rust on one core, which is within run-to-run noise, and about 2% behind on all cores. The integrator file alone gave about 1.5%; the shape and kernel files added nothing measurable; the film and light files brought it to 7.40, the same as `(safety 0)` on every file.
+
+It was not adopted, for two reasons. A file-level declaration also removes the checks from the public functions in those files, so bad input from a caller would no longer be caught at the boundary. And safe Rust keeps the bounds checks it cannot prove unnecessary, so Lisp without checks against Rust with them is not an even comparison. The repository stays at `(safety 1)`.
+
 ## Fable's guesses against the measurements
 
-Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of sixteen predictions, six held, six were partly right and four were wrong.
+Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of seventeen predictions, seven held, six were partly right and four were wrong.
 
 | # | Guess | What the measurement showed | Verdict |
 | --- | --- | --- | --- |
@@ -175,12 +188,13 @@ Fable (the Claude model doing the work) was usually right about which mechanism 
 | 14 | Block compilation is worth a few per cent at most, because inlining the shaders into the integrator had gained nothing. | +3% with a block per file, +6% once the hot path shared one block. | Partly right |
 | 15 | The geometry dispatch is a cheap type test over four structs, with nothing to fix (said at step 6). | Removing it by scanning one type at a time gained 11% at step 10. | Wrong |
 | 16 | Moving the matrix floats into the shape is the better of the two step-10 changes; grouping by type is second. | The first gained nothing and the second gained 11%. Together they did deliver. | Partly right |
+| 17 | `(safety 0)` on the hot files might close the last 3%; no figure offered. | +4% on one core, enough to draw level with Rust. Guess 3's "will not help" was true of the July code and is no longer true of this code. | Right |
 
 Guess 3 counts as right because a 5% change on one kernel is within what the earlier whole-frame test called no difference.
 
 ### The Reddit claim
 
-Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 10 the renderer is at 0.97 of Rust on one core, measured side by side on this one scene. The claim of 0.9 is met, Fable's pessimism was wrong, and the reply's advice (keep the hot path unboxed) is what steps 1 to 6 and 8 did.
+Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 10 the renderer is at 0.97 of Rust on one core with every run-time check on, measured side by side on this one scene, and level with it at `(safety 0)`. The claim of 0.9 is met, Fable's pessimism was wrong, and the reply's advice (keep the hot path unboxed) is what steps 1 to 6 and 8 did.
 
 ## The pattern in the misses
 

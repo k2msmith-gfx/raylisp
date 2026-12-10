@@ -13,8 +13,8 @@ ported from.
 ## Performance
 
 On an Apple M4 Pro, rendering the scene above at 1280×720, raylisp reaches
-7.0 Mpix/s on one core against 7.2 for the Rust renderer run alongside it,
-and about 58 against about 63 on all twelve cores. It started 6.7× and 24× behind.
+7.1 Mpix/s on one core against 7.3 for the Rust renderer run alongside it,
+and about 62 against about 65 on all twelve cores. It started 6.7× and 24× behind.
 [`docs/performance-history.md`](docs/performance-history.md) records each
 optimisation step, what it gained, and which predictions about the bottlenecks
 turned out right or wrong.
