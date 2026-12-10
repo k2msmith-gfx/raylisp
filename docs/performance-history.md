@@ -2,7 +2,7 @@
 
 10 December 2026
 
-The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.09× slower on one core (1.12 to 6.90 Mpix/s), and from 24× to 1.09× slower on all cores, in nine steps on 10 December 2026. The rendered image stayed byte-identical throughout.
+The SBCL ray tracer went from 6.7× slower than the Rust renderer to 1.03× slower on one core (1.12 to about 7.0 Mpix/s), and from 24× to 1.09× slower on all cores, in ten steps on 10 December 2026. The rendered image stayed byte-identical throughout.
 
 ## Background
 
@@ -16,16 +16,17 @@ The December work was prompted by a Reddit reply to a post about that result. Th
 
 - **Machine:** Apple M4 Pro, 12 cores (8 performance, 4 efficiency), SBCL 2.6.4 on arm64.
 - **Workload:** the demo scene (9 shapes, 3 lights) at 1280×720, best of 5 renders, in megapixels per second.
-- **Rust baseline:** `ray` at commit `a36e0138` (31 July 2026), same scene, same machine: 7.5 Mpix/s on one core and about 61 on all cores.
+- **Rust baseline:** `ray` at commit `a36e0138` (31 July 2026), same scene, same machine: 7.5 Mpix/s on one core and about 61 on all cores when first measured. It was re-measured after step 9 (see below).
+- **Side-by-side runs:** for steps 9 and 10 the two renderers were run alternately within the same minutes, and the Rust lead is the ratio of those runs.
 - **Correctness:** after every step the 328 unit checks passed and the output image was compared byte for byte with the image from before the work.
 
 ![The demo scene: glass, mirror and matte spheres, a cuboid and a rectangle on a ground plane under three lights](demo-scene.png)
 
-The benchmark render: the demo scene at 1280×720, as produced after step 9. It is byte-identical to the render from the July baseline.
+The benchmark render: the demo scene at 1280×720, as produced after step 10. It is byte-identical to the render from the July baseline.
 
 To reproduce the Lisp figures, run `sbcl --non-interactive --load examples/bench.lisp` from the repository root. The Rust figures cannot be reproduced from this repository: `ray` is private.
 
-The comparison is not exactly like for like: the Rust renderer uses a bounding-volume hierarchy and the Lisp one tests every shape. With 9 shapes this was judged a small effect, and it was not measured.
+The comparison is not exactly like for like: the Rust renderer uses a bounding-volume hierarchy and the Lisp one tests every shape. With 9 shapes this was judged a small effect, and it was not measured. The Rust side is also a July snapshot that has had none of this tuning, so the result says that tuned SBCL can come close to untuned Rust on this workload, not that it matches tuned Rust.
 
 ## Performance at each step
 
@@ -42,10 +43,11 @@ Step 5, which touched the least-suspected code, gave the largest gain: 81% on on
 | 6. Scalar hit lift | 5.36 | +4% | 39 | 0 MB | 1.40× | 1.55× | `741a0e7` |
 | 7. Atomic row counter | 5.36 |  | 43 | 0 MB | 1.40× | 1.4× | `3500da7` |
 | 8. Scalar shaders and integrator | 6.34 | +24% | 53 | 0 MB | 1.18× | 1.15× | `4d5a21b` |
-| 9. Block compilation | 6.90 | +6% | 56 | 0 MB | 1.09× | 1.09× | `275a066` |
-| Rust `ray`, for reference | 7.5 |  | 61 |  |  |  | `a36e0138` |
+| 9. Block compilation | 6.6 | +6% | 55 | 0 MB | 1.13× | 1.18× | `275a066` |
+| 10. Shapes scanned by type | 7.0 | +11% | 58 | 0 MB | 1.03× | 1.09× | `c3fa535` |
+| Rust `ray`, for reference | 7.5 |  | 61 to 65 |  |  |  | `a36e0138` |
 
-Steps 1 and 2 went into one commit. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
+Steps 1 and 2 went into one commit. Each gain was measured back to back against the step before it; the absolute figures were taken at different times of day on a machine that was not always idle, so they do not all divide out exactly. The rows for steps 9 and 10 are the side-by-side figures. Run-to-run variation was about 3% on one core and 6% on all cores, so the parallel figures from step 4 onward are rounded. The parallel renders from step 3 onward report just under 1 MB allocated per frame; its source was not traced.
 
 ## What each step changed
 
@@ -133,11 +135,27 @@ An ordinary Lisp call goes through the function's name, so that the function can
 
 A block cannot span files in SBCL, so the last variant, the one adopted, folds `scene.lisp` and `shader.lisp` into `render.lisp`. SBCL 2.6.4 also ignores block-compilation declarations unless the build turns them on, with no warning; the first runs of this experiment measured nothing for that reason.
 
+**Correction.** Step 9 was first recorded here as 6.90 Mpix/s and a Rust lead of 1.09×, taking Rust's figure from the morning. Run alternately an hour later, Rust was unchanged at 7.50 serial and 64 to 65 parallel (best of 8, where the morning's 61 was best of 5), and Lisp read 6.6 and 55. The lead after step 9 was therefore 1.13× serial and 1.18× parallel. The cause of the moving Lisp figures turned out to be another job on the machine holding a full core; Fable had first blamed the machine, then ruled the machine out because Rust had not moved, before looking at the process list.
+
 Block compilation and inlining do the same job here. With the scene queries neither inlined nor in a block, serial was 5.94; in a block alone 6.54; inlined alone 6.5; both 6.9.
+
+### 10. Shapes scanned by type
+
+Two changes to the innermost loop, which tests every shape against every ray.
+
+- **Matrix floats in the shape:** the twelve elements of the inverse transform were moved into the `shape` struct as raw float slots, saving two pointer hops and a bounds check per element. Gain: +0.5%, which is noise.
+- **One loop per geometry type:** the scene keeps its shapes a second time as four vectors, one per type, and each ray query runs four loops, each with its kernel named outright. Gain: +11%.
+
+| | Rust | Lisp, step 9 | Lisp, step 10 |
+| --- | --- | --- | --- |
+| Serial (Mpix/s) | 7.22 | 6.28 | 7.00 |
+| Parallel (Mpix/s) | 63 | 51 | 58 |
+
+All three columns were run alternately in the same minutes while the other job was still holding a core, which is why Rust reads 7.22 here and not 7.50.
 
 ## Fable's guesses against the measurements
 
-Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of fourteen predictions, six held, five were partly right and three were wrong.
+Fable (the Claude model doing the work) was usually right about which mechanism was costing time and usually wrong about how much. Of sixteen predictions, six held, six were partly right and four were wrong.
 
 | # | Guess | What the measurement showed | Verdict |
 | --- | --- | --- | --- |
@@ -155,12 +173,14 @@ Fable (the Claude model doing the work) was usually right about which mechanism 
 | 12 | Fixed row shares let the efficiency cores hold up the frame; pulling rows from a shared counter will close most of the parallel scaling gap. | Scaling went from about 7.5× to 8.3× on twelve cores, past Rust's 8.1×. Fable did not predict that the gain would shrink to 3% at 4K. | Right |
 | 13 | The shaders and integrator are probably the largest share left. Fable gave no figure, saying its estimates had been too low since step 3. | +24%, the third-largest step. | Right |
 | 14 | Block compilation is worth a few per cent at most, because inlining the shaders into the integrator had gained nothing. | +3% with a block per file, +6% once the hot path shared one block. | Partly right |
+| 15 | The geometry dispatch is a cheap type test over four structs, with nothing to fix (said at step 6). | Removing it by scanning one type at a time gained 11% at step 10. | Wrong |
+| 16 | Moving the matrix floats into the shape is the better of the two step-10 changes; grouping by type is second. | The first gained nothing and the second gained 11%. Together they did deliver. | Partly right |
 
 Guess 3 counts as right because a 5% change on one kernel is within what the earlier whole-frame test called no difference.
 
 ### The Reddit claim
 
-Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 9 the renderer is at 0.92 of Rust on one core, on this one scene. The claim of 0.9 is met, Fable's pessimism was wrong, and the reply's advice (keep the hot path unboxed) is what every step but the seventh and ninth did.
+Fable's position after step 2 was that 0.9 of Rust speed is reachable in SBCL for byte-buffer loops but not for code built from small float structs. After step 10 the renderer is at 0.97 of Rust on one core, measured side by side on this one scene. The claim of 0.9 is met, Fable's pessimism was wrong, and the reply's advice (keep the hot path unboxed) is what steps 1 to 6 and 8 did.
 
 ## The pattern in the misses
 
@@ -176,6 +196,6 @@ The guesses that held were the ones made straight from a measurement of the thin
 ### Not measured
 
 - **Bounding-volume hierarchy:** Fable judged its absence unimportant with 9 shapes. No test was run.
-- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 9 the estimate no longer rests on current numbers.
-- **Remaining gap:** where the last 1.09× goes has not been profiled.
+- **Inline assembly:** Fable estimated that hand-written assembly for the intersection tests would add about 10%. It was not tried, and after step 10 the estimate no longer rests on current numbers.
+- **Remaining gap:** where the last 1.03× goes has not been profiled.
 - **Other scenes and x86-64:** every December figure is from one scene on one arm64 machine.
