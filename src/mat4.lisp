@@ -127,37 +127,6 @@ returned as a single-float matrix.  Signals an error if M is singular."
                 (coerce (aref a i (+ 4 j)) 'single-float))))
       (%mat4 out))))
 
-(defmacro with-transformed-ray ((lox loy loz ldx ldy ldz) (m ox oy oz dx dy dz)
-                                &body body)
-  "Bind LOX LOY LOZ / LDX LDY LDZ around BODY to the ray with origin (OX OY OZ)
-and direction (DX DY DZ) transformed by matrix M: the origin as a point (w = 1),
-the direction as a vector (w = 0).  Everything is a bare single-float.
-
-This is TRANSFORM-POINT plus TRANSFORM-VECTOR with nothing written to memory:
-the twelve matrix elements are each loaded once and shared by both, and the six
-results stay in float registers for BODY (an intersection kernel) to use, where
-building a local RAY stores them only to be read straight back."
-  (let ((a (gensym "A"))
-        (in (loop repeat 6 collect (gensym "IN")))
-        (e (loop for i below 12 collect (gensym "M"))))
-    (destructuring-bind (m00 m10 m20 m01 m11 m21 m02 m12 m22 m03 m13 m23) e
-      (destructuring-bind (x y z u v w) in
-        `(let* ((,a (mat4-data ,m))
-                ,@(loop for g in e
-                        for i in '(0 1 2 4 5 6 8 9 10 12 13 14)
-                        collect `(,g (aref ,a ,i)))
-                ,@(loop for g in in for form in (list ox oy oz dx dy dz)
-                        collect `(,g ,form))
-                (,lox (+ (* ,m00 ,x) (* ,m01 ,y) (* ,m02 ,z) ,m03))
-                (,loy (+ (* ,m10 ,x) (* ,m11 ,y) (* ,m12 ,z) ,m13))
-                (,loz (+ (* ,m20 ,x) (* ,m21 ,y) (* ,m22 ,z) ,m23))
-                (,ldx (+ (* ,m00 ,u) (* ,m01 ,v) (* ,m02 ,w)))
-                (,ldy (+ (* ,m10 ,u) (* ,m11 ,v) (* ,m12 ,w)))
-                (,ldz (+ (* ,m20 ,u) (* ,m21 ,v) (* ,m22 ,w))))
-           (declare (type single-float ,@in ,lox ,loy ,loz ,ldx ,ldy ,ldz)
-                    (ignorable ,lox ,loy ,loz ,ldx ,ldy ,ldz))
-           ,@body)))))
-
 (defun transform-point (m v)
   "Transform vec3 V as a point (w = 1) by matrix M."
   (declare (type mat4 m) (type vec3 v))

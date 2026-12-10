@@ -44,6 +44,14 @@ tunable-away: two facing mirrors would otherwise reflect each other forever.")
 (defstruct (scene (:constructor %make-scene) (:conc-name scene-))
   (camera     nil :type (or null camera))
   (shapes     nil :type list)   ; every SHAPE, tested directly (no BVH yet)
+  ;; The same shapes again, sorted by geometry type (filled in by SCENE).  The
+  ;; ray queries walk these rather than SHAPES: within one vector every shape
+  ;; has the same geometry, so its kernel is named outright and nothing is
+  ;; dispatched per shape per ray.
+  (spheres    #() :type simple-vector)
+  (planes     #() :type simple-vector)
+  (rects      #() :type simple-vector)
+  (cuboids    #() :type simple-vector)
   (lights     nil :type list)   ; LIGHT instances
   ;; Environmental ambient light reaching every surface from every direction —
   ;; a non-physical stand-in for indirect bounce light.  A shader multiplies it
@@ -62,9 +70,37 @@ tunable-away: two facing mirrors would otherwise reflect each other forever.")
 the environmental floor light; SKY-BOTTOM/SKY-TOP are the background gradient
 endpoints (pass the same color twice for a flat background).  MAX-DEPTH caps
 the reflection/refraction recursion in RADIANCE."
-  (%make-scene :camera camera :shapes shapes :lights lights
-               :ambient ambient :sky-bottom sky-bottom :sky-top sky-top
-               :max-depth max-depth))
+  (flet ((of-type (geometry-type)
+           (coerce (remove-if-not (lambda (shape)
+                                    (typep (shape-geometry shape) geometry-type))
+                                  shapes)
+                   'simple-vector)))
+    (%make-scene :camera camera :shapes shapes :lights lights
+                 :spheres (of-type 'sphere) :planes (of-type 'plane)
+                 :rects (of-type 'rect) :cuboids (of-type 'cuboid)
+                 :ambient ambient :sky-bottom sky-bottom :sky-top sky-top
+                 :max-depth max-depth)))
+
+(defmacro do-shapes-by-kernel ((shape hit-kernel occluded-kernel) scene
+                               &body body)
+  "Run BODY for every shape in SCENE, one geometry type at a time, with SHAPE
+bound to the shape and HIT-KERNEL / OCCLUDED-KERNEL bound, as local macros, to
+that type's two intersection kernels.  BODY is expanded once per type."
+  (let ((group (gensym "GROUP")) (i (gensym "I")))
+    `(progn
+       ,@(loop for (accessor hit occluded)
+                 in '((scene-spheres %sphere-hit %sphere-occluded-local)
+                      (scene-planes  %plane-hit  %plane-occluded-local)
+                      (scene-rects   %rect-hit   %rect-occluded-local)
+                      (scene-cuboids %cuboid-hit %cuboid-occluded-local))
+               collect `(let ((,group (,accessor ,scene)))
+                          (dotimes (,i (length ,group))
+                            (let ((,shape (svref ,group ,i)))
+                              (macrolet ((,hit-kernel (&rest arguments)
+                                           `(,',hit ,@arguments))
+                                         (,occluded-kernel (&rest arguments)
+                                           `(,',occluded ,@arguments)))
+                                ,@body))))))))
 
 ;;; Both scene queries are inline: each has few call sites (%RADIANCE for the
 ;;; closest hit, the lit shaders for occlusion), and inlined they take the ray
@@ -82,8 +118,9 @@ the reflection/refraction recursion in RADIANCE."
   "The closest forward hit of the ray with origin O and direction D against any
 shape in SCENE, as scalars:
 (VALUES SHAPE TT PX PY PZ NX NY NZ) in world space, SHAPE being NIL on a full
-miss.  Flat loop over every shape (no acceleration structure yet).  Allocates
-nothing: the running best is seven float locals, not a hit record.
+miss.  Flat loop over every shape (no acceleration structure yet), one geometry
+type at a time.  Allocates nothing: the running best is seven float locals, not
+a hit record.
 
 Compares shapes on their local hits and only lifts the winner up to world space
 (%SHAPE-FINISH-HIT), so the losing shapes never pay for those transforms."
@@ -93,9 +130,9 @@ Compares shapes on their local hits and only lifts the winner up to world space
         (bnx 0.0f0) (bny 0.0f0) (bnz 0.0f0))
     (declare (type single-float best-tt bpx bpy bpz bnx bny bnz))
     ;; The ray arrives as six floats, so no shape reads it from memory.
-    (dolist (shape (scene-shapes scene))
+    (do-shapes-by-kernel (shape hit-kernel occluded-kernel) scene
       (multiple-value-bind (tt px py pz nx ny nz)
-          (vcall %shape-hit-local shape (vec o) (vec d))
+          (vcall %shape-hit-by hit-kernel shape (vec o) (vec d))
         (when (and (> tt 0.0f0)
                    (or (null best-shape) (< tt best-tt)))
           (setf best-shape shape
@@ -126,9 +163,11 @@ HIT, or NIL on a full miss.  The allocating convenience face of %SCENE-HIT."
   "True when ANY shape in SCENE meets the ray with origin O and direction D at
 a parameter t in (T-MIN, T-MAX).  Used for shadow rays: we only care that
 something blocks the light, not which shape, so we stop at the first occluder."
-  (dolist (shape (scene-shapes scene) nil)
-    (when (vcall %shape-occluded shape (vec o) (vec d) t-min t-max)
-      (return t))))
+  (do-shapes-by-kernel (shape hit-kernel occluded-kernel) scene
+    (when (vcall %shape-occluded-by occluded-kernel shape (vec o) (vec d)
+                 t-min t-max)
+      (return-from %scene-occluded t)))
+  nil)
 
 (declaim (ftype (function (scene ray single-float single-float) boolean)
                 scene-occluded))
