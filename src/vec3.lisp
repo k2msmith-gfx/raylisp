@@ -39,6 +39,55 @@ single-float — which is what lets the readers below trust the type."
 (defun vec3-y (v) (sb-ext:truly-the single-float (%vec3-y v)))
 (defun vec3-z (v) (sb-ext:truly-the single-float (%vec3-z v)))
 
+;;; --- scalar forms ----------------------------------------------------------
+;;; The render loop's hot path does its vector arithmetic on bare floats: a
+;;; vector is three single-float locals, taken apart once with WITH-VEC3 and
+;;; passed to the %-functions below, which hand their result back as three
+;;; values.  Nothing is written to memory, where a stack-allocated VEC3 result
+;;; is stored only for the next operation to load and untag it again.  Each one
+;;; does exactly the arithmetic of the vec3 function it is named after, in the
+;;; same order, so the two forms agree to the bit.
+
+(defmacro with-vec3 ((x y z) v &body body)
+  "Bind X Y Z around BODY to the components of vec3 V, each read once."
+  (let ((g (gensym "V")))
+    `(let* ((,g ,v)
+            (,x (vec3-x ,g)) (,y (vec3-y ,g)) (,z (vec3-z ,g)))
+       (declare (ignorable ,x ,y ,z))
+       ,@body)))
+
+(declaim (inline %dot %normalize %reflect %refract))
+
+(defun %dot (ax ay az bx by bz)
+  "DOT on components."
+  (declare (type single-float ax ay az bx by bz))
+  (+ (* ax bx) (* ay by) (* az bz)))
+
+(defun %normalize (x y z)
+  "NORMALIZE on components: (VALUES X Y Z)."
+  (declare (type single-float x y z))
+  (let ((s (/ 1.0f0 (sqrt (%dot x y z x y z)))))
+    (values (* x s) (* y s) (* z s))))
+
+(defun %reflect (ix iy iz nx ny nz)
+  "REFLECT on components: (VALUES X Y Z)."
+  (declare (type single-float ix iy iz nx ny nz))
+  (let ((k (* 2.0f0 (%dot ix iy iz nx ny nz))))
+    (values (- ix (* nx k)) (- iy (* ny k)) (- iz (* nz k)))))
+
+(defun %refract (ix iy iz nx ny nz eta)
+  "REFRACT on components: (VALUES X Y Z), all zero on total internal
+reflection."
+  (declare (type single-float ix iy iz nx ny nz eta))
+  (let* ((n-dot-i (%dot nx ny nz ix iy iz))
+         (k (- 1.0f0 (* eta eta (- 1.0f0 (* n-dot-i n-dot-i))))))
+    (if (>= k 0.0f0)
+        (let ((m (+ (* eta n-dot-i) (sqrt k))))
+          (values (- (* ix eta) (* nx m))
+                  (- (* iy eta) (* ny m))
+                  (- (* iz eta) (* nz m))))
+        (values 0.0f0 0.0f0 0.0f0))))
+
 (defun v+ (a b)
   "Component-wise sum of vectors A and B."
   (vec3 (+ (vec3-x a) (vec3-x b))

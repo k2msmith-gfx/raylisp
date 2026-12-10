@@ -26,9 +26,19 @@ immediately re-hit the surface it left through floating-point error.")
   "The return type of the scalar color functions: three floats, no object."
   '(values single-float single-float single-float &optional))
 
-(declaim (ftype (function (t t) rgb-values) %sky-rgb)
-         (ftype (function (t t fixnum) rgb-values) %radiance)
-         (ftype (function (t t t t t fixnum) rgb-values) %refracted-rgb))
+(deftype ftype-floats (n &rest more)
+  "A function type taking N single-floats after one leading argument of any
+type, then MORE, and returning RGB-VALUES."
+  `(function (t ,@(make-list n :initial-element 'single-float) ,@more)
+             rgb-values))
+
+(declaim (ftype (ftype-floats 3) %sky-rgb)
+         (ftype (ftype-floats 6 fixnum) %radiance)
+         (ftype (function (t t single-float single-float single-float
+                             single-float single-float single-float
+                             single-float single-float single-float fixnum)
+                          rgb-values)
+                %refracted-rgb))
 
 ;;; The integrator passes colors up the recursion as (VALUES R G B) rather than
 ;;; as COLOR objects.  A color returned from a function would have to be heap-
@@ -36,52 +46,59 @@ immediately re-hit the surface it left through floating-point error.")
 ;;; in registers.  Each %-function below is that scalar form; the plain-named
 ;;; function beside it (SKY-COLOR, RADIANCE, ...) wraps the result in a COLOR
 ;;; for tests and the REPL.
+;;;
+;;; Rays and vectors go DOWN the recursion the same way: a ray is six floats
+;;; (origin, then direction) and a point or normal is three, so the integrator
+;;; builds no RAY or VEC3 at all.
 
-(defun %sky-rgb (scene ray)
-  "Background color, as (VALUES R G B), for a ray that hits nothing: a vertical
-lerp between the scene's SKY-BOTTOM (horizon) and SKY-TOP (zenith), driven by
-the ray direction's y component."
-  (let* ((dir (normalize (ray-direction ray)))
-         (a   (* 0.5f0 (+ (vec3-y dir) 1.0f0)))      ; map [-1, 1] -> [0, 1]
-         (lo  (scene-sky-bottom scene))
-         (hi  (scene-sky-top scene)))
-    (declare (dynamic-extent dir))
-    (values (+ (* (vec3-x lo) (- 1.0f0 a)) (* (vec3-x hi) a))
-            (+ (* (vec3-y lo) (- 1.0f0 a)) (* (vec3-y hi) a))
-            (+ (* (vec3-z lo) (- 1.0f0 a)) (* (vec3-z hi) a)))))
+(defun %sky-rgb (scene dx dy dz)
+  "Background color, as (VALUES R G B), for a ray with direction (DX DY DZ) that
+hits nothing: a vertical lerp between the scene's SKY-BOTTOM (horizon) and
+SKY-TOP (zenith), driven by the unit direction's y component."
+  (multiple-value-bind (ux uy uz) (%normalize dx dy dz)
+    (declare (ignore ux uz))
+    (let ((a (* 0.5f0 (+ uy 1.0f0))))                ; map [-1, 1] -> [0, 1]
+      (with-vec3 (lr lg lb) (scene-sky-bottom scene)
+        (with-vec3 (hr hg hb) (scene-sky-top scene)
+          (values (+ (* lr (- 1.0f0 a)) (* hr a))
+                  (+ (* lg (- 1.0f0 a)) (* hg a))
+                  (+ (* lb (- 1.0f0 a)) (* hb a))))))))
 
 (defun sky-color (scene ray)
   "Background COLOR for a ray that hits nothing (see %SKY-RGB)."
-  (multiple-value-call #'color (%sky-rgb scene ray)))
+  (with-vec3 (dx dy dz) (ray-direction ray)
+    (multiple-value-call #'color (%sky-rgb scene dx dy dz))))
 
 (declaim (inline %refract-dir))
-(defun %refract-dir (incident normal ior)
-  "Refract unit INCIDENT direction through a surface with outward unit NORMAL,
-given IOR (relative to air).  Returns (VALUES OK DX DY DZ): the refracted
-direction, with OK false on total internal reflection.
+(defun %refract-dir (ix iy iz nx ny nz ior)
+  "Refract the unit incident direction (IX IY IZ) through a surface with outward
+unit normal (NX NY NZ), given IOR (relative to air).  Returns (VALUES OK DX DY
+DZ): the refracted direction, with OK false on total internal reflection.
 
 Entering vs. exiting the medium is inferred from the sign of NORMAL·INCIDENT
 rather than tracked as ray state: a negative dot means the ray arrives from
 outside (flip nothing, ratio 1/ior), a positive one means it's leaving from
 inside (flip the normal, ratio ior).  The standard trick for solid,
 non-overlapping dielectrics; it does not handle nested transparent objects."
-  (declare (type single-float ior))
-  (let* ((cos-i    (dot normal incident))
-         (entering (< cos-i 0.0f0))
-         (flipped  (v* normal -1.0f0))
-         (refracted (if entering
-                        (refract incident normal (/ 1.0f0 ior)) ; air -> material
-                        (refract incident flipped ior))))       ; material -> air
-    (declare (dynamic-extent flipped refracted))
-    (if (color-zero-p refracted)
-        (values nil 0.0f0 0.0f0 0.0f0)
-        (values t (vec3-x refracted) (vec3-y refracted) (vec3-z refracted)))))
+  (declare (type single-float ix iy iz nx ny nz ior))
+  (let ((entering (< (%dot nx ny nz ix iy iz) 0.0f0)))
+    (multiple-value-bind (dx dy dz)
+        (if entering
+            (%refract ix iy iz nx ny nz (/ 1.0f0 ior))          ; air -> material
+            (%refract ix iy iz                                  ; material -> air
+                      (* nx -1.0f0) (* ny -1.0f0) (* nz -1.0f0) ior))
+      ;; %REFRACT's sentinel for total internal reflection is the zero vector.
+      (if (and (zerop dx) (zerop dy) (zerop dz))
+          (values nil 0.0f0 0.0f0 0.0f0)
+          (values t dx dy dz)))))
 
 (defun refract-dir (incident normal ior)
   "The refracted direction as a vec3, or NIL on total internal reflection (see
 %REFRACT-DIR)."
-  (multiple-value-bind (ok dx dy dz) (%refract-dir incident normal ior)
-    (when ok (vec3 dx dy dz))))
+  (with-vec3 (ix iy iz) incident
+    (with-vec3 (nx ny nz) normal
+      (multiple-value-bind (ok dx dy dz) (%refract-dir ix iy iz nx ny nz ior)
+        (when ok (vec3 dx dy dz))))))
 
 ;; Standard reference wavelengths (micrometres) defining the Abbe number:
 ;; C (red), d (yellow/green — where a plain IOR is implicitly quoted), F (blue).
@@ -102,21 +119,24 @@ way to get plausible per-channel IORs without full Sellmeier coefficients."
     (flet ((n (lambda) (+ a (/ b (* lambda lambda)))))
       (values (n +lambda-c+) (n +lambda-d+) (n +lambda-f+)))))
 
-(defun %radiance (scene ray depth)
-  "The color seen along RAY, as (VALUES R G B): the closest hit's local shading,
-layered with the mirror-reflection and refraction terms above, or the sky color
-on a miss.  A material's NIL shader resolves to the default +LAMBERTIAN+.  DEPTH
-counts remaining bounces and hits zero for deep recursion (facing mirrors, light
+(defun %radiance (scene ox oy oz dx dy dz depth)
+  "The color seen along the ray with origin (OX OY OZ) and direction (DX DY DZ),
+as (VALUES R G B): the closest hit's local shading, layered with the
+mirror-reflection and refraction terms above, or the sky color on a miss.  A
+material's NIL shader resolves to the default +LAMBERTIAN+.  DEPTH counts
+remaining bounces and hits zero for deep recursion (facing mirrors, light
 trapped in glass), contributing nothing further rather than recursing forever.
 
-Allocates nothing on the heap: the hit arrives as scalars from %SCENE-HIT, the
-color leaves as three values, and every vector in between is stack-allocated."
+Allocates nothing: the ray arrives as six floats, the hit comes back from
+%SCENE-HIT as scalars, the color leaves as three values, and every vector in
+between is three float locals."
   (if (zerop depth)
       (values 0.0f0 0.0f0 0.0f0)
-      (multiple-value-bind (shape tt px py pz nx ny nz) (%scene-hit scene ray)
+      (multiple-value-bind (shape tt px py pz nx ny nz)
+          (%scene-hit scene ox oy oz dx dy dz)
         (declare (ignore tt))
         (if (null shape)
-            (%sky-rgb scene ray)
+            (%sky-rgb scene dx dy dz)
             (let* ((mat    (shape-material shape))
                    (shader (or (and (material-p mat) (material-shader mat))
                                +lambertian+))
@@ -125,18 +145,13 @@ color leaves as three values, and every vector in between is stack-allocated."
               ;; The local term is the running color: unboxed r/g/b that the
               ;; per-term blends below update in place.
               (multiple-value-bind (cr cg cb)
-                  (%shade shader scene ray px py pz nx ny nz mat)
+                  (%shade shader scene dx dy dz px py pz nx ny nz mat)
                 (declare (type single-float cr cg cb))
                 (if (and (color-zero-p k) (color-zero-p tr))
                     (values cr cg cb)
                     ;; REFLECT/REFRACT need a unit incident vector; ray directions
                     ;; are non-unit by policy elsewhere, so normalize locally.
-                    (let* ((incident (normalize (ray-direction ray)))
-                           (normal   (vec3 nx ny nz))
-                           (point    (vec3 px py pz)))
-                      ;; All three are read here and by %REFRACTED-RGB but never
-                      ;; retained, so they stack.
-                      (declare (dynamic-extent incident normal point))
+                    (multiple-value-bind (ix iy iz) (%normalize dx dy dz)
                       ;; MACROLET (not FLET) so the accumulator stays as plain
                       ;; locals: closing over mutable CR/CG/CB in a real closure
                       ;; could box them into heap value cells.
@@ -144,96 +159,98 @@ color leaves as three values, and every vector in between is stack-allocated."
                                    ;; color = color·(1 - w) + w·incoming, per channel.
                                    ;; w = 1 shows only INCOMING, 0 only the existing
                                    ;; color; keeps output energy from exceeding either.
-                                   `(let ((w ,weight))
+                                   `(with-vec3 (wr wg wb) ,weight
                                       (multiple-value-bind (ir ig ib) ,incoming
-                                        (setf cr (+ (* cr (- 1.0f0 (vec3-x w))) (* (vec3-x w) ir))
-                                              cg (+ (* cg (- 1.0f0 (vec3-y w))) (* (vec3-y w) ig))
-                                              cb (+ (* cb (- 1.0f0 (vec3-z w))) (* (vec3-z w) ib)))))))
+                                        (setf cr (+ (* cr (- 1.0f0 wr)) (* wr ir))
+                                              cg (+ (* cg (- 1.0f0 wg)) (* wg ig))
+                                              cb (+ (* cb (- 1.0f0 wb)) (* wb ib)))))))
                         (unless (color-zero-p k)
-                          ;; The reflected ray is confined to the recursive call it
-                          ;; feeds, so it and its endpoints are stack-allocated.
-                          (let* ((rdir   (reflect incident normal))
-                                 (origin (vec3 (+ px (* nx +bounce-eps+))
-                                               (+ py (* ny +bounce-eps+))
-                                               (+ pz (* nz +bounce-eps+))))
-                                 (rray   (ray origin rdir)))
-                            (declare (dynamic-extent rdir origin rray))
-                            (blend k (%radiance scene rray (1- depth)))))
+                          ;; The reflected ray leaves from just off the surface,
+                          ;; nudged along the normal.
+                          (multiple-value-bind (rx ry rz)
+                              (%reflect ix iy iz nx ny nz)
+                            (blend k (%radiance scene
+                                                (+ px (* nx +bounce-eps+))
+                                                (+ py (* ny +bounce-eps+))
+                                                (+ pz (* nz +bounce-eps+))
+                                                rx ry rz (1- depth)))))
                         (unless (color-zero-p tr)
-                          (blend tr (%refracted-rgb
-                                     scene mat incident normal point depth)))
+                          (blend tr (%refracted-rgb scene mat ix iy iz nx ny nz
+                                                    px py pz depth)))
                         (values cr cg cb))))))))))
 
 (defun radiance (scene ray depth)
   "The COLOR seen along RAY (see %RADIANCE, which the renderer calls directly)."
-  (multiple-value-call #'color (%radiance scene ray depth)))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (multiple-value-call #'color (%radiance scene ox oy oz dx dy dz depth))))
 
-(defun %refracted-rgb (scene mat incident normal point depth)
-  "The incoming color, as (VALUES R G B), for MAT's refraction term: trace the
-refracted ray (offset along the *refracted* direction, since it crosses to the
-far side of the surface), falling back to a total-internal-reflection bounce
-where refraction is impossible.  With an ABBE-NUMBER, trace three independent
-per-channel rays with slightly different IORs — the physical divergence that
-produces color separation — and take one channel from each."
-  (let ((px (vec3-x point)) (py (vec3-y point)) (pz (vec3-z point)))
-    ;; Total internal reflection: 100% of the light that would have transmitted
-    ;; instead reflects, regardless of the material's authored REFLECTIVITY.
-    ;; Without this fallback, TIR silently drops to dim local shading — which is
-    ;; what turns thin glass edges solid black.  Offset along the *reflected*
-    ;; direction (the reflection stays on the incident side of the surface).
-    (flet ((tir-reflect ()
-             ;; The bounce ray is confined to the recursive call, so it stacks.
-             (let* ((rdir   (reflect incident normal))
-                    (origin (vec3 (+ px (* (vec3-x rdir) +bounce-eps+))
-                                  (+ py (* (vec3-y rdir) +bounce-eps+))
-                                  (+ pz (* (vec3-z rdir) +bounce-eps+))))
-                    (rray   (ray origin rdir)))
-               (declare (dynamic-extent rdir origin rray))
-               (%radiance scene rray (1- depth))))
-           (trace-channel (channel-ior)
-             ;; (VALUES OK R G B): OK is false on total internal reflection.
-             (multiple-value-bind (ok dx dy dz)
-                 (%refract-dir incident normal channel-ior)
-               (if ok
-                   (let* ((dir    (vec3 dx dy dz))
-                          (origin (vec3 (+ px (* dx +bounce-eps+))
-                                        (+ py (* dy +bounce-eps+))
-                                        (+ pz (* dz +bounce-eps+))))
-                          (rray   (ray origin dir)))
-                     (declare (dynamic-extent dir origin rray))
-                     (multiple-value-bind (r g b) (%radiance scene rray (1- depth))
-                       (values t r g b)))
-                   (values nil 0.0f0 0.0f0 0.0f0)))))
-      (let ((abbe (material-abbe-number mat))
-            (ior  (material-ior mat)))
-        (if abbe
-            (multiple-value-bind (ior-r ior-g ior-b) (dispersion-iors ior abbe)
-              (declare (type single-float ior-r ior-g ior-b))
-              ;; One ray per channel, each contributing only its own channel.
-              (multiple-value-bind (ok-r r) (trace-channel ior-r)
-                (multiple-value-bind (ok-g r2 g) (trace-channel ior-g)
-                  (declare (ignore r2))
-                  (multiple-value-bind (ok-b r3 g3 b) (trace-channel ior-b)
-                    (declare (ignore r3 g3))
-                    (if (and ok-r ok-g ok-b)
-                        (values r g b)
-                        ;; A channel that hit TIR takes its component from the
-                        ;; TIR-reflection ray instead.  The reflected direction
-                        ;; doesn't depend on wavelength, so every such channel
-                        ;; shares this one ray.
-                        (multiple-value-bind (tir-r tir-g tir-b) (tir-reflect)
-                          (values (if ok-r r tir-r)
-                                  (if ok-g g tir-g)
-                                  (if ok-b b tir-b))))))))
-            (multiple-value-bind (ok r g b) (trace-channel ior)
-              (if ok
-                  (values r g b)
-                  (tir-reflect))))))))
+(defun %refracted-rgb (scene mat ix iy iz nx ny nz px py pz depth)
+  "The incoming color, as (VALUES R G B), for MAT's refraction term at the point
+(PX PY PZ) with unit normal (NX NY NZ) and unit incident direction (IX IY IZ):
+trace the refracted ray (offset along the *refracted* direction, since it
+crosses to the far side of the surface), falling back to a
+total-internal-reflection bounce where refraction is impossible.  With an
+ABBE-NUMBER, trace three independent per-channel rays with slightly different
+IORs — the physical divergence that produces color separation — and take one
+channel from each."
+  ;; Total internal reflection: 100% of the light that would have transmitted
+  ;; instead reflects, regardless of the material's authored REFLECTIVITY.
+  ;; Without this fallback, TIR silently drops to dim local shading — which is
+  ;; what turns thin glass edges solid black.  Offset along the *reflected*
+  ;; direction (the reflection stays on the incident side of the surface).
+  (flet ((tir-reflect ()
+           (multiple-value-bind (rx ry rz) (%reflect ix iy iz nx ny nz)
+             (%radiance scene
+                        (+ px (* rx +bounce-eps+))
+                        (+ py (* ry +bounce-eps+))
+                        (+ pz (* rz +bounce-eps+))
+                        rx ry rz (1- depth))))
+         (trace-channel (channel-ior)
+           ;; (VALUES OK R G B): OK is false on total internal reflection.
+           (multiple-value-bind (ok dx dy dz)
+               (%refract-dir ix iy iz nx ny nz channel-ior)
+             (if ok
+                 (multiple-value-bind (r g b)
+                     (%radiance scene
+                                (+ px (* dx +bounce-eps+))
+                                (+ py (* dy +bounce-eps+))
+                                (+ pz (* dz +bounce-eps+))
+                                dx dy dz (1- depth))
+                   (values t r g b))
+                 (values nil 0.0f0 0.0f0 0.0f0)))))
+    (let ((abbe (material-abbe-number mat))
+          (ior  (material-ior mat)))
+      (if abbe
+          (multiple-value-bind (ior-r ior-g ior-b) (dispersion-iors ior abbe)
+            (declare (type single-float ior-r ior-g ior-b))
+            ;; One ray per channel, each contributing only its own channel.
+            (multiple-value-bind (ok-r r) (trace-channel ior-r)
+              (multiple-value-bind (ok-g r2 g) (trace-channel ior-g)
+                (declare (ignore r2))
+                (multiple-value-bind (ok-b r3 g3 b) (trace-channel ior-b)
+                  (declare (ignore r3 g3))
+                  (if (and ok-r ok-g ok-b)
+                      (values r g b)
+                      ;; A channel that hit TIR takes its component from the
+                      ;; TIR-reflection ray instead.  The reflected direction
+                      ;; doesn't depend on wavelength, so every such channel
+                      ;; shares this one ray.
+                      (multiple-value-bind (tir-r tir-g tir-b) (tir-reflect)
+                        (values (if ok-r r tir-r)
+                                (if ok-g g tir-g)
+                                (if ok-b b tir-b))))))))
+          (multiple-value-bind (ok r g b) (trace-channel ior)
+            (if ok
+                (values r g b)
+                (tir-reflect)))))))
 
 (defun refracted-radiance (scene mat incident normal point depth)
   "The incoming COLOR for MAT's refraction term (see %REFRACTED-RGB)."
-  (multiple-value-call #'color
-    (%refracted-rgb scene mat incident normal point depth)))
+  (with-vec3 (ix iy iz) incident
+    (with-vec3 (nx ny nz) normal
+      (with-vec3 (px py pz) point
+        (multiple-value-call #'color
+          (%refracted-rgb scene mat ix iy iz nx ny nz px py pz depth))))))
 
 (defun %render-row (scene film cam depth y w inv-w inv-h)
   "Render scanline Y of FILM (all W pixels), one sample each.  The caller must
@@ -243,16 +260,15 @@ serial and parallel renderers."
   ;; Flip y because the film has (0, 0) at the top-left while the camera's t = 0
   ;; is the bottom of the image.
   (let ((tt (- 1.0f0 (* (+ y 0.5f0) inv-h))))
-    (dotimes (x w)
-      ;; Sample at the pixel center.  The primary ray is read by %RADIANCE but
-      ;; never retained, so it and its direction stack; the color comes back as
-      ;; three floats and goes straight into the film's float buffer.
-      (let ((s (* (+ x 0.5f0) inv-w)))
-        (multiple-value-bind (dx dy dz) (%camera-dir cam s tt)
-          (let* ((dir (vec3 dx dy dz))
-                 (ray (ray (camera-origin cam) dir)))
-            (declare (dynamic-extent dir ray))
-            (multiple-value-bind (r g b) (%radiance scene ray depth)
+    ;; Every primary ray starts at the camera, so read its origin once per row.
+    (with-vec3 (ox oy oz) (camera-origin cam)
+      (dotimes (x w)
+        ;; Sample at the pixel center.  The primary ray is six floats and the
+        ;; color comes back as three, which go straight into the film's float
+        ;; buffer.
+        (let ((s (* (+ x 0.5f0) inv-w)))
+          (multiple-value-bind (dx dy dz) (%camera-dir cam s tt)
+            (multiple-value-bind (r g b) (%radiance scene ox oy oz dx dy dz depth)
               (%film-set-rgb film x y r g b))))))))
 
 (defun render (scene film)

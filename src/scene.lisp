@@ -47,14 +47,21 @@ the reflection/refraction recursion in RADIANCE."
                :ambient ambient :sky-bottom sky-bottom :sky-top sky-top
                :max-depth max-depth))
 
-(declaim (ftype (function (t t)
+;;; Both scene queries are inline: each has few call sites (%RADIANCE for the
+;;; closest hit, the lit shaders for occlusion), and inlined they take the ray
+;;; and return the hit in float registers, where a full call passes all but the
+;;; first few arguments through memory.
+(declaim (inline %scene-hit %scene-occluded))
+(declaim (ftype (function (t single-float single-float single-float
+                             single-float single-float single-float)
                           (values t single-float
                                   single-float single-float single-float
                                   single-float single-float single-float
                                   &optional))
                 %scene-hit))
-(defun %scene-hit (scene ray)
-  "The closest forward hit of RAY against any shape in SCENE, as scalars:
+(defun %scene-hit (scene ox oy oz dx dy dz)
+  "The closest forward hit of the ray with origin (OX OY OZ) and direction
+(DX DY DZ) against any shape in SCENE, as scalars:
 (VALUES SHAPE TT PX PY PZ NX NY NZ) in world space, SHAPE being NIL on a full
 miss.  Flat loop over every shape (no acceleration structure yet).  Allocates
 nothing: the running best is seven float locals, not a hit record.
@@ -66,17 +73,16 @@ Compares shapes on their local hits and only lifts the winner up to world space
         (bpx 0.0f0) (bpy 0.0f0) (bpz 0.0f0)
         (bnx 0.0f0) (bny 0.0f0) (bnz 0.0f0))
     (declare (type single-float best-tt bpx bpy bpz bnx bny bnz))
-    ;; The ray is read from memory once, here, not once per shape.
-    (with-ray-components (ox oy oz dx dy dz) ray
-      (dolist (shape (scene-shapes scene))
-        (multiple-value-bind (tt px py pz nx ny nz)
-            (%shape-hit-local shape ox oy oz dx dy dz)
-          (when (and (> tt 0.0f0)
-                     (or (null best-shape) (< tt best-tt)))
-            (setf best-shape shape
-                  best-tt tt
-                  bpx px bpy py bpz pz
-                  bnx nx bny ny bnz nz)))))
+    ;; The ray arrives as six floats, so no shape reads it from memory.
+    (dolist (shape (scene-shapes scene))
+      (multiple-value-bind (tt px py pz nx ny nz)
+          (%shape-hit-local shape ox oy oz dx dy dz)
+        (when (and (> tt 0.0f0)
+                   (or (null best-shape) (< tt best-tt)))
+          (setf best-shape shape
+                best-tt tt
+                bpx px bpy py bpz pz
+                bnx nx bny ny bnz nz))))
     (if best-shape
         (multiple-value-bind (px py pz nx ny nz)
             (%shape-finish-hit best-shape bpx bpy bpz bnx bny bnz)
@@ -86,17 +92,30 @@ Compares shapes on their local hits and only lifts the winner up to world space
 (defun scene-intersect (scene ray)
   "The closest forward hit of RAY against any shape in SCENE as a world-space
 HIT, or NIL on a full miss.  The allocating convenience face of %SCENE-HIT."
-  (multiple-value-bind (shape tt px py pz nx ny nz) (%scene-hit scene ray)
+  (multiple-value-bind (shape tt px py pz nx ny nz)
+      (with-ray-components (ox oy oz dx dy dz) ray
+        (%scene-hit scene ox oy oz dx dy dz))
     (when shape
       (hit tt (vec3 px py pz) (vec3 nx ny nz) (shape-material shape)))))
+
+(declaim (ftype (function (t single-float single-float single-float
+                             single-float single-float single-float
+                             single-float single-float)
+                          boolean)
+                %scene-occluded))
+(defun %scene-occluded (scene ox oy oz dx dy dz t-min t-max)
+  "True when ANY shape in SCENE meets the ray with origin (OX OY OZ) and
+direction (DX DY DZ) at a parameter t in (T-MIN, T-MAX).  Used for shadow rays:
+we only care that something blocks the light, not which shape, so we stop at
+the first occluder."
+  (dolist (shape (scene-shapes scene) nil)
+    (when (%shape-occluded shape ox oy oz dx dy dz t-min t-max)
+      (return t))))
 
 (declaim (ftype (function (scene ray single-float single-float) boolean)
                 scene-occluded))
 (defun scene-occluded (scene ray t-min t-max)
   "True when ANY shape in SCENE intersects RAY at a parameter t in
-(T-MIN, T-MAX).  Used for shadow rays: we only care that something blocks the
-light, not which shape, so we stop at the first occluder."
+(T-MIN, T-MAX).  The ray-taking face of %SCENE-OCCLUDED."
   (with-ray-components (ox oy oz dx dy dz) ray
-    (dolist (shape (scene-shapes scene) nil)
-      (when (%shape-occluded shape ox oy oz dx dy dz t-min t-max)
-        (return t)))))
+    (%scene-occluded scene ox oy oz dx dy dz t-min t-max)))
