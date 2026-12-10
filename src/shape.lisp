@@ -91,17 +91,24 @@ its six components to the kernel in registers."
 (declaim (inline %shape-finish-hit))
 (defun %shape-finish-hit (s px py pz nx ny nz)
   "Lift a local hit point (PX PY PZ) and normal (NX NY NZ) on shape S up to
-world space: (VALUES PX PY PZ NX NY NZ), the normal unit length.  The vectors
-it builds on the way are stack-allocated."
+world space: (VALUES PX PY PZ NX NY NZ), the normal unit length.  This is
+TRANSFORM-POINT, TRANSFORM-NORMAL and NORMALIZE written out on bare floats, so
+nothing is stored to memory and read back: the matrix elements are each loaded
+once and every intermediate stays in a float register."
   (declare (type single-float px py pz nx ny nz))
-  (let* ((lp (vec3 px py pz))
-         (ln (vec3 nx ny nz))
-         (wp (transform-point (shape-world-from-local s) lp))
-         (wn-raw (transform-normal (shape-local-from-world s) ln))
-         (wn (normalize wn-raw)))
-    (declare (dynamic-extent lp ln wp wn-raw wn))
-    (values (vec3-x wp) (vec3-y wp) (vec3-z wp)
-            (vec3-x wn) (vec3-y wn) (vec3-z wn))))
+  (let* ((w (mat4-data (shape-world-from-local s)))
+         (l (mat4-data (shape-local-from-world s)))
+         (wx (+ (* (aref w 0) px) (* (aref w 4) py) (* (aref w 8) pz) (aref w 12)))
+         (wy (+ (* (aref w 1) px) (* (aref w 5) py) (* (aref w 9) pz) (aref w 13)))
+         (wz (+ (* (aref w 2) px) (* (aref w 6) py) (* (aref w 10) pz) (aref w 14)))
+         ;; The normal goes up by the transpose of LOCAL-FROM-WORLD's 3x3 (the
+         ;; inverse-transpose of the world transform), so rows read as columns.
+         (rx (+ (* (aref l 0) nx) (* (aref l 1) ny) (* (aref l 2) nz)))
+         (ry (+ (* (aref l 4) nx) (* (aref l 5) ny) (* (aref l 6) nz)))
+         (rz (+ (* (aref l 8) nx) (* (aref l 9) ny) (* (aref l 10) nz)))
+         (inv (/ 1.0f0 (sqrt (+ (* rx rx) (* ry ry) (* rz rz))))))
+    (declare (type single-float wx wy wz rx ry rz inv))
+    (values wx wy wz (* rx inv) (* ry inv) (* rz inv))))
 
 (defun shape-hit-local (s ray)
   "The LOCAL-HIT of world-space RAY against shape S (expressed in S's local
