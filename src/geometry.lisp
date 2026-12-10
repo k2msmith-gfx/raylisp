@@ -51,3 +51,23 @@
 ;;; primitive is a stateless singleton (+SPHERE+ etc.) providing a per-type
 ;;; worker (%SPHERE-INTERSECT-LOCAL, ...); the dispatchers live at the end of
 ;;; cuboid.lisp, once every worker is defined.
+
+;;; --- scalar hit kernels ----------------------------------------------------
+;;;
+;;; The renderer's hot path never builds a LOCAL-HIT or HIT.  Each primitive
+;;; has an inline scalar kernel (%SPHERE-HIT, ...) returning
+;;;
+;;;   (VALUES TT NX NY NZ)     ; TT <= 0 means "miss"
+;;;
+;;; — the ray parameter and the local normal as bare single-floats, which come
+;;; back in registers.  A struct returned from a function must live on the heap
+;;; (the callee's stack frame is gone by the time the caller reads it), and a
+;;; ray tracer returns a hit for every ray against every shape.  The hit point
+;;; is not returned: it is origin + tt * direction, which the caller can form.
+;;;
+;;; The struct-returning INTERSECT-LOCAL (end of cuboid.lisp) stays as the
+;;; convenient, allocating face of the same kernels for tests and the REPL.
+
+(defmacro %miss ()
+  "The scalar kernels' miss result: a non-positive TT and a zero normal."
+  '(values -1.0f0 0.0f0 0.0f0 0.0f0))

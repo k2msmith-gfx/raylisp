@@ -26,16 +26,20 @@
 (defvar +plane-up+ (vec3 0.0f0 1.0f0 0.0f0)
   "The plane's constant outward normal, +Y.")
 
-(defun %plane-intersect-local (ray)
+(declaim (inline %plane-hit))
+(defun %plane-hit (ray)
+  ;; Scalar kernel — (VALUES TT NX NY NZ), TT <= 0 on a miss (see geometry.lisp).
   (let* ((o (ray-origin ray))
          (d (ray-direction ray))
          (dy (vec3-y d)))
     ;; Ray parallel to the plane -> no useful intersection.
-    (when (>= (abs dy) 1e-6)
-      (let ((tt (/ (- (vec3-y o)) dy)))
-        ;; Reject intersections at or behind the ray origin.
-        (when (> tt 0.0f0)
-          (local-hit tt (v+ o (v* d tt)) +plane-up+))))))
+    (if (>= (abs dy) 1e-6)
+        (let ((tt (/ (- (vec3-y o)) dy)))
+          ;; Reject intersections at or behind the ray origin.
+          (if (> tt 0.0f0)
+              (values tt 0.0f0 1.0f0 0.0f0)
+              (%miss)))
+        (%miss))))
 
 (defun %plane-occluded-local (ray t-min t-max)
   ;; Plane intersection is already O(1) — a single divide; occlusion just skips

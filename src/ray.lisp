@@ -17,13 +17,33 @@
   (origin    (vec3 0.0f0 0.0f0 0.0f0) :type vec3)
   (direction (vec3 0.0f0 0.0f0 0.0f0) :type vec3))
 
+(defmacro with-ray-components ((ox oy oz dx dy dz) ray &body body)
+  "Bind the six components of RAY's origin and direction to locals, each read
+from memory once, around BODY.
+
+The intersection kernels use this instead of calling VEC3-X and friends where
+the value is needed.  SBCL does not remember that it has already loaded a slot:
+every (VEC3-X O) in the source is a fresh load-and-untag, so a kernel written
+with DOT and the readers loads each of its six inputs five times over.  Bound
+once, they stay in float registers."
+  (let ((o (gensym "O")) (d (gensym "D")))
+    `(let* ((,o (ray-origin ,ray))
+            (,d (ray-direction ,ray))
+            (,ox (vec3-x ,o)) (,oy (vec3-y ,o)) (,oz (vec3-z ,o))
+            (,dx (vec3-x ,d)) (,dy (vec3-y ,d)) (,dz (vec3-z ,d)))
+       (declare (ignorable ,ox ,oy ,oz ,dx ,dy ,dz))
+       ,@body)))
+
 (defun ray-at (r tt)
   "The point at parameter TT along ray R: origin + tt * direction.
 
 The direction is NOT normalized, so TT is a scale factor along the stored
 direction, not a geometric distance (matching the Rust `Ray::eval`)."
   (declare (type ray r) (type single-float tt))
-  (v+ (ray-origin r) (v* (ray-direction r) tt)))
+  (let ((o (ray-origin r)) (d (ray-direction r)))
+    (vec3 (+ (vec3-x o) (* (vec3-x d) tt))
+          (+ (vec3-y o) (* (vec3-y d) tt))
+          (+ (vec3-z o) (* (vec3-z d) tt)))))
 
 (defun ray-transform (r m)
   "Transform ray R by matrix M: origin as a point (w=1), direction as a vector

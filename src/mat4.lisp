@@ -13,7 +13,7 @@
 
 (deftype mat4-store () '(simple-array single-float (16)))
 
-(declaim (inline %mat4 mref transform-point transform-vector))
+(declaim (inline %mat4 mref transform-point transform-vector transform-normal))
 
 (defstruct (mat4 (:constructor %mat4 (data))
                  (:conc-name mat4-))

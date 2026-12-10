@@ -16,45 +16,49 @@
 (defvar +sphere+ (make-sphere)
   "The shared unit-sphere instance — SPHERE has no per-instance state.")
 
-(defun %sphere-intersect-local (ray)
+(declaim (inline %sphere-hit))
+(defun %sphere-hit (ray)
+  ;; Scalar kernel — (VALUES TT NX NY NZ), TT <= 0 on a miss (see geometry.lisp).
   ;; Solve |O + t D|^2 = 1 for t.  With the "halved b" form, a = D.D,
   ;; h = O.D, c = O.O - 1, and t = (-h +/- sqrt(h^2 - a c)) / a.
-  (let* ((o (ray-origin ray))
-         (d (ray-direction ray))
-         (a (dot d d))
-         (h (dot o d))
-         (c (- (dot o o) 1.0f0))
-         (disc (- (* h h) (* a c))))
-    (when (>= disc 0.0f0)
-      (let ((sqrt-disc (sqrt disc)))
-        ;; Near root first; fall back to the far root when the near one is
-        ;; behind the origin (the "ray starts inside the sphere" case).
-        (let ((tt (/ (- (- h) sqrt-disc) a)))
-          (when (<= tt 0.0f0)
-            (setf tt (/ (+ (- h) sqrt-disc) a)))
-          (when (> tt 0.0f0)
-            (let ((point (v+ o (v* d tt))))
-              ;; On a unit sphere at the origin the outward normal at surface
-              ;; point P is just P — already unit length.
-              (local-hit tt point point))))))))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (let* ((a (+ (* dx dx) (* dy dy) (* dz dz)))          ; D.D
+           (h (+ (* ox dx) (* oy dy) (* oz dz)))          ; O.D
+           (c (- (+ (* ox ox) (* oy oy) (* oz oz)) 1.0f0)) ; O.O - 1
+           (disc (- (* h h) (* a c))))
+      (if (>= disc 0.0f0)
+          (let ((sqrt-disc (sqrt disc)))
+            ;; Near root first; fall back to the far root when the near one is
+            ;; behind the origin (the "ray starts inside the sphere" case).
+            (let ((tt (/ (- (- h) sqrt-disc) a)))
+              (when (<= tt 0.0f0)
+                (setf tt (/ (+ (- h) sqrt-disc) a)))
+              (if (> tt 0.0f0)
+                  ;; On a unit sphere at the origin the outward normal at
+                  ;; surface point P is just P — already unit length.
+                  (values tt
+                          (+ ox (* dx tt))
+                          (+ oy (* dy tt))
+                          (+ oz (* dz tt)))
+                  (%miss))))
+          (%miss)))))
 
 (defun %sphere-occluded-local (ray t-min t-max)
   ;; Same quadratic as INTERSECT-LOCAL, but we never build a LOCAL-HIT and we
   ;; check both roots, short-circuiting on the first one in range (handles
   ;; self-shadowing through the back face).
-  (let* ((o (ray-origin ray))
-         (d (ray-direction ray))
-         (a (dot d d))
-         (h (dot o d))
-         (c (- (dot o o) 1.0f0))
-         (disc (- (* h h) (* a c))))
-    (when (>= disc 0.0f0)
-      (let* ((sqrt-disc (sqrt disc))
-             (t-near (/ (- (- h) sqrt-disc) a)))
-        (if (and (> t-near t-min) (< t-near t-max))
-            t
-            (let ((t-far (/ (+ (- h) sqrt-disc) a)))
-              (and (> t-far t-min) (< t-far t-max))))))))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (let* ((a (+ (* dx dx) (* dy dy) (* dz dz)))
+           (h (+ (* ox dx) (* oy dy) (* oz dz)))
+           (c (- (+ (* ox ox) (* oy oy) (* oz oz)) 1.0f0))
+           (disc (- (* h h) (* a c))))
+      (when (>= disc 0.0f0)
+        (let* ((sqrt-disc (sqrt disc))
+               (t-near (/ (- (- h) sqrt-disc) a)))
+          (if (and (> t-near t-min) (< t-near t-max))
+              t
+              (let ((t-far (/ (+ (- h) sqrt-disc) a)))
+                (and (> t-far t-min) (< t-far t-max)))))))))
 
 (defun %sphere-local-bounds ()
   ;; The unit sphere's local bounds; SHAPE lifts this to world space.

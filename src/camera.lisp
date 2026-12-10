@@ -55,16 +55,23 @@ Lisp analog of `Camera::new`."
           90.0f0
           aspect))
 
-(declaim (inline camera-ray))
+(declaim (inline %camera-dir camera-ray))
+(defun %camera-dir (cam s tt)
+  "The direction of CAMERA-RAY as three floats, (VALUES DX DY DZ) — per
+component, so no intermediate vector is built."
+  (declare (type camera cam) (type single-float s tt))
+  (let ((ll (camera-lower-left cam)) (h (camera-horizontal cam))
+        (v (camera-vertical cam)) (o (camera-origin cam)))
+    (values (- (+ (+ (vec3-x ll) (* (vec3-x h) s)) (* (vec3-x v) tt)) (vec3-x o))
+            (- (+ (+ (vec3-y ll) (* (vec3-y h) s)) (* (vec3-y v) tt)) (vec3-y o))
+            (- (+ (+ (vec3-z ll) (* (vec3-z h) s)) (* (vec3-z v) tt)) (vec3-z o)))))
+
 (defun camera-ray (cam s tt)
   "The ray through the viewport of CAM at normalized coords (S, TT) in [0, 1];
 (0, 0) is the lower-left of the image, (1, 1) the upper-right."
   (declare (type camera cam) (type single-float s tt))
-  (let ((dir (v- (v+ (v+ (camera-lower-left cam)
-                         (v* (camera-horizontal cam) s))
-                     (v* (camera-vertical cam) tt))
-                 (camera-origin cam))))
-    (ray (camera-origin cam) dir)))
+  (multiple-value-bind (dx dy dz) (%camera-dir cam s tt)
+    (ray (camera-origin cam) (vec3 dx dy dz))))
 
 (defmethod print-object ((cam camera) stream)
   (print-unreadable-object (cam stream :type t)

@@ -22,77 +22,76 @@
 (defvar +cuboid+ (make-cuboid)
   "The shared unit-cuboid instance — CUBOID has no per-instance state.")
 
-(declaim (inline %axis-component %axis-normal))
-(defun %axis-component (v axis)
-  "Component AXIS (0=x, 1=y, 2=z) of vec3 V."
-  (ecase axis (0 (vec3-x v)) (1 (vec3-y v)) (2 (vec3-z v))))
+(declaim (inline %axis-component))
+(defun %axis-component (x y z axis)
+  "Component AXIS (0=x, 1=y, 2=z) of the vector whose components are X Y Z —
+taken as floats already in hand, so picking one reads no memory."
+  (ecase axis (0 x) (1 y) (2 z)))
 
-(defun %axis-normal (axis sign)
-  "A unit normal along AXIS (0=x, 1=y, 2=z) with the given SIGN.  Spelled out
-per-axis so the axis-index -> component mapping is obvious."
-  (ecase axis
-    (0 (vec3 sign 0.0f0 0.0f0))
-    (1 (vec3 0.0f0 sign 0.0f0))
-    (2 (vec3 0.0f0 0.0f0 sign))))
-
-(defun %cuboid-intersect-local (ray)
+(declaim (inline %cuboid-hit))
+(defun %cuboid-hit (ray)
+  ;; Scalar kernel — (VALUES TT NX NY NZ), TT <= 0 on a miss (see geometry.lisp).
   ;; Axis-parallel rays make 1/direction infinite and, on the exact boundary,
   ;; 0*inf a NaN; the strict comparisons below discard NaNs (a NaN never wins >
   ;; or <), same as AABB-HIT.  Float traps must be masked by the caller — RENDER
   ;; does so once for the whole frame; direct callers (tests) wrap themselves.
-  (let ((o (ray-origin ray))
-        (d (ray-direction ray))
-        (t-enter sb-ext:single-float-negative-infinity)
-        (t-exit  sb-ext:single-float-positive-infinity)
-        (enter-axis 0)
-        (exit-axis 0))
-    (dotimes (axis 3)
-      (let* ((oc (%axis-component o axis))
-             (dc (%axis-component d axis))
-             (inv-d (/ 1.0f0 dc))
-             (t0 (* (- -1.0f0 oc) inv-d))     ; near plane of this slab
-             (t1 (* (-  1.0f0 oc) inv-d)))    ; far plane of this slab
-        (when (< inv-d 0.0f0)                 ; ray runs backwards on this axis
-          (rotatef t0 t1))
-        (when (> t0 t-enter) (setf t-enter t0 enter-axis axis))
-        (when (< t1 t-exit)  (setf t-exit  t1 exit-axis  axis))))
-    ;; No overlap -> miss.  <= also drops the zero-thickness edge/corner graze
-    ;; (t-enter == t-exit), and t-exit <= 0 drops a box entirely behind us.
-    (when (and (> t-exit t-enter) (> t-exit 0.0f0))
-      ;; First forward crossing: normally the entry face, but if the entry is
-      ;; at/behind the origin the ray began inside, so the first surface ahead
-      ;; is the exit face.
-      (multiple-value-bind (tt axis from-inside)
-          (if (> t-enter 0.0f0)
-              (values t-enter enter-axis nil)
-              (values t-exit  exit-axis  t))
-        ;; Outward normal: on an entry face it opposes the ray's motion on
-        ;; that axis (-sign(d)); on an exit face it points the way we head.
-        (let* ((travel (float-sign (%axis-component d axis)))
-               (sign (if from-inside travel (- travel))))
-          (local-hit tt (v+ o (v* d tt)) (%axis-normal axis sign)))))))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (let ((t-enter sb-ext:single-float-negative-infinity)
+          (t-exit  sb-ext:single-float-positive-infinity)
+          (enter-axis 0)
+          (exit-axis 0))
+      (dotimes (axis 3)
+        (let* ((oc (%axis-component ox oy oz axis))
+               (dc (%axis-component dx dy dz axis))
+               (inv-d (/ 1.0f0 dc))
+               (t0 (* (- -1.0f0 oc) inv-d))     ; near plane of this slab
+               (t1 (* (-  1.0f0 oc) inv-d)))    ; far plane of this slab
+          (when (< inv-d 0.0f0)                 ; ray runs backwards on this axis
+            (rotatef t0 t1))
+          (when (> t0 t-enter) (setf t-enter t0 enter-axis axis))
+          (when (< t1 t-exit)  (setf t-exit  t1 exit-axis  axis))))
+      ;; No overlap -> miss.  <= also drops the zero-thickness edge/corner graze
+      ;; (t-enter == t-exit), and t-exit <= 0 drops a box entirely behind us.
+      (if (and (> t-exit t-enter) (> t-exit 0.0f0))
+          ;; First forward crossing: normally the entry face, but if the entry is
+          ;; at/behind the origin the ray began inside, so the first surface ahead
+          ;; is the exit face.
+          (multiple-value-bind (tt axis from-inside)
+              (if (> t-enter 0.0f0)
+                  (values t-enter enter-axis nil)
+                  (values t-exit  exit-axis  t))
+            ;; Outward normal: on an entry face it opposes the ray's motion on
+            ;; that axis (-sign(d)); on an exit face it points the way we head.
+            ;; Spelled out per axis so the axis-index -> component mapping is
+            ;; obvious.
+            (let* ((travel (float-sign (%axis-component dx dy dz axis)))
+                   (sign (if from-inside travel (- travel))))
+              (ecase axis
+                (0 (values tt sign 0.0f0 0.0f0))
+                (1 (values tt 0.0f0 sign 0.0f0))
+                (2 (values tt 0.0f0 0.0f0 sign)))))
+          (%miss)))))
 
 (defun %cuboid-occluded-local (ray t-min t-max)
   ;; Same slab intersection, but we never need the face or exact crossing —
   ;; only whether something solid lies across the query window.  Float traps are
   ;; the caller's responsibility (see %CUBOID-INTERSECT-LOCAL).
-  (let ((o (ray-origin ray))
-        (d (ray-direction ray))
-        (t-enter sb-ext:single-float-negative-infinity)
-        (t-exit  sb-ext:single-float-positive-infinity))
-    (dotimes (axis 3)
-      (let* ((oc (%axis-component o axis))
-             (dc (%axis-component d axis))
-             (inv-d (/ 1.0f0 dc))
-             (t0 (* (- -1.0f0 oc) inv-d))
-             (t1 (* (-  1.0f0 oc) inv-d)))
-        (when (< inv-d 0.0f0) (rotatef t0 t1))
-        (when (> t0 t-enter) (setf t-enter t0))
-        (when (< t1 t-exit)  (setf t-exit  t1))))
-    ;; The ray occupies the box for t in [t-enter, t-exit]; it occludes iff
-    ;; that chord is real and overlaps (t-min, t-max) — which also reports
-    ;; occlusion when the whole window lies inside the box.
-    (and (> t-exit t-enter) (< t-enter t-max) (> t-exit t-min))))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (let ((t-enter sb-ext:single-float-negative-infinity)
+          (t-exit  sb-ext:single-float-positive-infinity))
+      (dotimes (axis 3)
+        (let* ((oc (%axis-component ox oy oz axis))
+               (dc (%axis-component dx dy dz axis))
+               (inv-d (/ 1.0f0 dc))
+               (t0 (* (- -1.0f0 oc) inv-d))
+               (t1 (* (-  1.0f0 oc) inv-d)))
+          (when (< inv-d 0.0f0) (rotatef t0 t1))
+          (when (> t0 t-enter) (setf t-enter t0))
+          (when (< t1 t-exit)  (setf t-exit  t1))))
+      ;; The ray occupies the box for t in [t-enter, t-exit]; it occludes iff
+      ;; that chord is real and overlaps (t-min, t-max) — which also reports
+      ;; occlusion when the whole window lies inside the box.
+      (and (> t-exit t-enter) (< t-enter t-max) (> t-exit t-min)))))
 
 (defun %cuboid-local-bounds ()
   ;; Exact [-1, 1]^3.  A cuboid has non-zero extent on every axis, so unlike
@@ -107,14 +106,23 @@ per-axis so the axis-index -> component mapping is obvious."
 ;;; functions with identical signatures, so all callers (SHAPE, tests) are
 ;;; unchanged.
 
+(declaim (inline %geometry-hit))
+(defun %geometry-hit (geometry ray)
+  "Scalar dispatch: (VALUES TT NX NY NZ) for the nearest forward hit of RAY (in
+GEOMETRY's local space), TT <= 0 on a miss.  Allocates nothing."
+  (etypecase geometry
+    (sphere (%sphere-hit ray))
+    (plane  (%plane-hit ray))
+    (rect   (%rect-hit ray))
+    (cuboid (%cuboid-hit ray))))
+
 (defun intersect-local (geometry ray)
   "Intersect RAY (in GEOMETRY's local space) with the primitive.  Returns a
-LOCAL-HIT for the nearest forward hit (t > 0), or NIL on a miss."
-  (etypecase geometry
-    (sphere (%sphere-intersect-local ray))
-    (plane  (%plane-intersect-local ray))
-    (rect   (%rect-intersect-local ray))
-    (cuboid (%cuboid-intersect-local ray))))
+LOCAL-HIT for the nearest forward hit (t > 0), or NIL on a miss.  The allocating
+convenience face of %GEOMETRY-HIT; the renderer uses the scalar kernel."
+  (multiple-value-bind (tt nx ny nz) (%geometry-hit geometry ray)
+    (when (> tt 0.0f0)
+      (local-hit tt (ray-at ray tt) (vec3 nx ny nz)))))
 
 (defun occluded-local (geometry ray t-min t-max)
   "Any-hit query: is there any intersection of RAY with GEOMETRY at a parameter

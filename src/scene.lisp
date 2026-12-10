@@ -47,23 +47,45 @@ the reflection/refraction recursion in RADIANCE."
                :ambient ambient :sky-bottom sky-bottom :sky-top sky-top
                :max-depth max-depth))
 
-(defun scene-intersect (scene ray)
-  "The closest forward hit of RAY against any shape in SCENE, or NIL on a full
-miss.  Flat loop over every shape (no acceleration structure yet).
+(declaim (ftype (function (t t)
+                          (values t single-float
+                                  single-float single-float single-float
+                                  single-float single-float single-float
+                                  &optional))
+                %scene-hit))
+(defun %scene-hit (scene ray)
+  "The closest forward hit of RAY against any shape in SCENE, as scalars:
+(VALUES SHAPE TT PX PY PZ NX NY NZ) in world space, SHAPE being NIL on a full
+miss.  Flat loop over every shape (no acceleration structure yet).  Allocates
+nothing: the running best is seven float locals, not a hit record.
 
-Compares shapes on their cheap LOCAL-HITs and only lifts the winner up to a
-world-space HIT (SHAPE-FINISH-HIT) — so the losing shapes never pay for the
-world point/normal transforms and the HIT allocation."
+Compares shapes on their local hits and only lifts the winner up to world space
+(%SHAPE-FINISH-HIT), so the losing shapes never pay for those transforms."
   (let ((best-shape nil)
-        (best-lh    nil))
+        (best-tt 0.0f0)
+        (bpx 0.0f0) (bpy 0.0f0) (bpz 0.0f0)
+        (bnx 0.0f0) (bny 0.0f0) (bnz 0.0f0))
+    (declare (type single-float best-tt bpx bpy bpz bnx bny bnz))
     (dolist (shape (scene-shapes scene))
-      (let ((lh (shape-hit-local shape ray)))
-        (when (and lh (or (null best-lh)
-                          (< (local-hit-tt lh) (local-hit-tt best-lh))))
+      (multiple-value-bind (tt px py pz nx ny nz) (%shape-hit-local shape ray)
+        (when (and (> tt 0.0f0)
+                   (or (null best-shape) (< tt best-tt)))
           (setf best-shape shape
-                best-lh    lh))))
-    (when best-lh
-      (shape-finish-hit best-shape best-lh))))
+                best-tt tt
+                bpx px bpy py bpz pz
+                bnx nx bny ny bnz nz))))
+    (if best-shape
+        (multiple-value-bind (px py pz nx ny nz)
+            (%shape-finish-hit best-shape bpx bpy bpz bnx bny bnz)
+          (values best-shape best-tt px py pz nx ny nz))
+        (values nil 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0))))
+
+(defun scene-intersect (scene ray)
+  "The closest forward hit of RAY against any shape in SCENE as a world-space
+HIT, or NIL on a full miss.  The allocating convenience face of %SCENE-HIT."
+  (multiple-value-bind (shape tt px py pz nx ny nz) (%scene-hit scene ray)
+    (when shape
+      (hit tt (vec3 px py pz) (vec3 nx ny nz) (shape-material shape)))))
 
 (defun scene-occluded (scene ray t-min t-max)
   "True when ANY shape in SCENE intersects RAY at a parameter t in

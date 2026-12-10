@@ -62,22 +62,51 @@ opaque MATERIAL.  The Common Lisp analog of `Shape::new`."
 be tested directly rather than placed in a BVH."
   (is-infinite-p (shape-geometry s)))
 
-(defun shape-hit-local (s ray)
-  "The LOCAL-HIT of world-space RAY against shape S (expressed in S's local
-frame), or NIL on a miss.  The world-space lift is deferred to SHAPE-FINISH-HIT
-so a caller scanning many shapes only pays for it on the closest one.
+(declaim (inline %shape-hit-local))
+(defun %shape-hit-local (s ray)
+  "Scalar hit of world-space RAY against shape S, in S's local frame:
+(VALUES TT PX PY PZ NX NY NZ), TT <= 0 on a miss.  Allocates nothing on the
+heap.  The world-space lift is deferred to %SHAPE-FINISH-HIT so a caller
+scanning many shapes only pays for it on the closest one.
 
-The local-space ray never outlives this call — INTERSECT-LOCAL reads it and
-returns a *fresh* LOCAL-HIT whose vectors copy (not alias) the transformed
-endpoints — so the ray and its endpoints are stack-allocated (DYNAMIC-EXTENT).
-With TRANSFORM-POINT/-VECTOR and RAY inlined, that removes three heap vec3/ray
-allocations per shape per ray from the hot traversal loop."
+The local-space ray never outlives this call, so it and its endpoints are
+stack-allocated (DYNAMIC-EXTENT); the hit itself leaves as bare floats, which is
+what lets it leave at all without a heap object."
   (let* ((lfw (shape-local-from-world s))
          (o   (transform-point lfw (ray-origin ray)))
          (d   (transform-vector lfw (ray-direction ray)))
          (local-ray (ray o d)))
     (declare (dynamic-extent o d local-ray))
-    (intersect-local (shape-geometry s) local-ray)))
+    (multiple-value-bind (tt nx ny nz) (%geometry-hit (shape-geometry s) local-ray)
+      (if (> tt 0.0f0)
+          (values tt
+                  (+ (vec3-x o) (* (vec3-x d) tt))
+                  (+ (vec3-y o) (* (vec3-y d) tt))
+                  (+ (vec3-z o) (* (vec3-z d) tt))
+                  nx ny nz)
+          (values -1.0f0 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0)))))
+
+(declaim (inline %shape-finish-hit))
+(defun %shape-finish-hit (s px py pz nx ny nz)
+  "Lift a local hit point (PX PY PZ) and normal (NX NY NZ) on shape S up to
+world space: (VALUES PX PY PZ NX NY NZ), the normal unit length.  The vectors
+it builds on the way are stack-allocated."
+  (declare (type single-float px py pz nx ny nz))
+  (let* ((lp (vec3 px py pz))
+         (ln (vec3 nx ny nz))
+         (wp (transform-point (shape-world-from-local s) lp))
+         (wn-raw (transform-normal (shape-local-from-world s) ln))
+         (wn (normalize wn-raw)))
+    (declare (dynamic-extent lp ln wp wn-raw wn))
+    (values (vec3-x wp) (vec3-y wp) (vec3-z wp)
+            (vec3-x wn) (vec3-y wn) (vec3-z wn))))
+
+(defun shape-hit-local (s ray)
+  "The LOCAL-HIT of world-space RAY against shape S (expressed in S's local
+frame), or NIL on a miss.  The allocating convenience face of %SHAPE-HIT-LOCAL."
+  (multiple-value-bind (tt px py pz nx ny nz) (%shape-hit-local s ray)
+    (when (> tt 0.0f0)
+      (local-hit tt (vec3 px py pz) (vec3 nx ny nz)))))
 
 (defun shape-finish-hit (s lh)
   "Lift LOCAL-HIT LH (from SHAPE-HIT-LOCAL on S) up to a world-space HIT."

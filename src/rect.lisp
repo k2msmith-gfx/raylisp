@@ -24,19 +24,22 @@
 
 ;; One-sided in the same sense as PLANE: the returned normal is always +Y,
 ;; regardless of which side the ray approaches from.
-(defun %rect-intersect-local (ray)
+(declaim (inline %rect-hit))
+(defun %rect-hit (ray)
+  ;; Scalar kernel — (VALUES TT NX NY NZ), TT <= 0 on a miss (see geometry.lisp).
   (let* ((o (ray-origin ray))
          (d (ray-direction ray))
          (dy (vec3-y d)))
     ;; Same t as PLANE — the square lives in the same y = 0 plane.
-    (when (>= (abs dy) 1e-6)
-      (let ((tt (/ (- (vec3-y o)) dy)))
-        (when (> tt 0.0f0)
-          (let ((point (v+ o (v* d tt))))
-            ;; Hit the infinite plane; keep it only if inside the unit square.
-            (when (and (<= (abs (vec3-x point)) 1.0f0)
-                       (<= (abs (vec3-z point)) 1.0f0))
-              (local-hit tt point +plane-up+))))))))
+    (if (>= (abs dy) 1e-6)
+        (let ((tt (/ (- (vec3-y o)) dy)))
+          ;; Hit the infinite plane; keep it only if inside the unit square.
+          (if (and (> tt 0.0f0)
+                   (<= (abs (+ (vec3-x o) (* (vec3-x d) tt))) 1.0f0)
+                   (<= (abs (+ (vec3-z o) (* (vec3-z d) tt))) 1.0f0))
+              (values tt 0.0f0 1.0f0 0.0f0)
+              (%miss)))
+        (%miss))))
 
 (defun %rect-occluded-local (ray t-min t-max)
   (let* ((o (ray-origin ray))
@@ -44,10 +47,9 @@
          (dy (vec3-y d)))
     (when (>= (abs dy) 1e-6)
       (let ((tt (/ (- (vec3-y o)) dy)))
-        (when (and (> tt t-min) (< tt t-max))
-          (let ((point (v+ o (v* d tt))))
-            (and (<= (abs (vec3-x point)) 1.0f0)
-                 (<= (abs (vec3-z point)) 1.0f0))))))))
+        (and (> tt t-min) (< tt t-max)
+             (<= (abs (+ (vec3-x o) (* (vec3-x d) tt))) 1.0f0)
+             (<= (abs (+ (vec3-z o) (* (vec3-z d) tt))) 1.0f0))))))
 
 (defun %rect-local-bounds ()
   (aabb (vec3 -1.0f0 (- +rect-bounds-thickness+) -1.0f0)

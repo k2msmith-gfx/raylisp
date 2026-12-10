@@ -56,9 +56,10 @@ CONE-ANGLE-DEG - PENUMBRA-DEG, easing to zero at CONE-ANGLE-DEG (0 = hard cut)."
      :cos-inner (cos (* inner-angle-deg (/ (float pi 1.0f0) 180.0f0)))
      :cos-outer (cos (* cone-angle-deg  (/ (float pi 1.0f0) 180.0f0))))))
 
-(defun %spot-intensity (l point)
-  ;; Zero at/beyond the outer angle, INTENSITY at/inside the inner angle,
-  ;; smoothstep-eased between.
+(declaim (ftype (function (t t) (values single-float &optional)) %spot-falloff))
+(defun %spot-falloff (l point)
+  ;; The cone's scalar weight at POINT: 0 at/beyond the outer angle, 1 at/inside
+  ;; the inner angle, smoothstep-eased between.
   (let* ((to-point-vec (v- point (%sl-position l)))
          (to-point-dir (normalize to-point-vec))
          (cos-theta    (dot (%sl-direction l) to-point-dir))
@@ -75,7 +76,10 @@ CONE-ANGLE-DEG - PENUMBRA-DEG, easing to zero at CONE-ANGLE-DEG (0 = hard cut)."
     ;; Smoothstep (3t^2 - 2t^3), not a linear ramp: zero slope at both ends, so
     ;; the transition blends into the flat full/zero regions without a visible
     ;; kink where the ramp begins/ends.
-    (v* (%sl-intensity l) (* tt tt (- 3.0f0 (* 2.0f0 tt))))))
+    (* tt tt (- 3.0f0 (* 2.0f0 tt)))))
+
+(defun %spot-intensity (l point)
+  (v* (%sl-intensity l) (%spot-falloff l point)))
 
 ;;; --- closed-set light dispatch --------------------------------------------
 
@@ -92,3 +96,14 @@ direction-independent; a spotlight attenuates by POINT's angle off its axis."
     ;; Point light: same in every direction, so POINT doesn't matter.
     (point-light (%pl-intensity light))
     (spot-light  (%spot-intensity light point))))
+
+(declaim (inline %light-rgb))
+(defun %light-rgb (light point)
+  "LIGHT-INTENSITY as three floats, (VALUES R G B) — the shaders' form of it,
+which builds no color for a spotlight's attenuated intensity."
+  (etypecase light
+    (point-light (let ((i (%pl-intensity light)))
+                   (values (vec3-x i) (vec3-y i) (vec3-z i))))
+    (spot-light  (let ((i (%sl-intensity light))
+                       (w (%spot-falloff light point)))
+                   (values (* (vec3-x i) w) (* (vec3-y i) w) (* (vec3-z i) w))))))
