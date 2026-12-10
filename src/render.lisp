@@ -288,10 +288,11 @@ keeps every ray's geometry queries trap-free with a single save/restore."
   "Render SCENE into FILM across THREADS worker threads.  Returns FILM.
 
 Embarrassingly parallel: SCENE is read-only during a render and every pixel is
-written by exactly one thread, so no locking is needed.  Rows are striped across
-workers (y = tid, tid+threads, ...) rather than split into contiguous bands, so
-the uneven per-row cost (rows crossing the glass sphere's deep dispersion
-recursion are far heavier) spreads evenly instead of stalling on one band.
+written by exactly one thread, so no locking is needed.  Workers pull rows one
+at a time from a shared atomic counter rather than owning a fixed share, so a
+slow worker (an efficiency core, or one stuck on the rows crossing the glass
+sphere's deep dispersion recursion) simply takes fewer rows instead of holding
+up the frame while the others sit idle.
 
 Float traps are masked *per worker*: the FP trap mask is thread-local, so each
 thread must establish it (see RENDER for why the CUBOID needs it)."
@@ -301,14 +302,19 @@ thread must establish it (see RENDER for why the CUBOID needs it)."
          (h     (film-height film))
          (inv-w (/ 1.0f0 (float w 1.0f0)))
          (inv-h (/ 1.0f0 (float h 1.0f0)))
-         (n     (max 1 (min threads h))))
-    (flet ((worker (tid)
+         (n     (max 1 (min threads h)))
+         ;; The next unclaimed row, in the CAR so ATOMIC-INCF can reach it.
+         (next  (list 0)))
+    (declare (type fixnum h))
+    (flet ((worker ()
              (sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow)
-               (loop for y fixnum from tid below h by n do
-                 (%render-row scene film cam depth y w inv-w inv-h)))))
+               ;; ATOMIC-INCF returns the value before the increment.
+               (loop for y fixnum = (sb-ext:atomic-incf (car next))
+                     while (< y h) do
+                       (%render-row scene film cam depth y w inv-w inv-h)))))
       (let ((workers (loop for tid below n
                            collect (sb-thread:make-thread
-                                    #'worker :arguments (list tid)
+                                    #'worker
                                     :name (format nil "raylisp-render-~d" tid)))))
         (mapc #'sb-thread:join-thread workers))))
   film)
