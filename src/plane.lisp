@@ -27,29 +27,27 @@
   "The plane's constant outward normal, +Y.")
 
 (declaim (inline %plane-hit))
-(defun %plane-hit (ray)
+(defun %plane-hit (ox oy oz dx dy dz)
+  (declare (type single-float ox oy oz dx dy dz) (ignorable ox oy oz dx dy dz))
   ;; Scalar kernel — (VALUES TT NX NY NZ), TT <= 0 on a miss (see geometry.lisp).
-  (let* ((o (ray-origin ray))
-         (d (ray-direction ray))
-         (dy (vec3-y d)))
-    ;; Ray parallel to the plane -> no useful intersection.
-    (if (>= (abs dy) 1e-6)
-        (let ((tt (/ (- (vec3-y o)) dy)))
-          ;; Reject intersections at or behind the ray origin.
-          (if (> tt 0.0f0)
-              (values tt 0.0f0 1.0f0 0.0f0)
-              (%miss)))
-        (%miss))))
+  ;; Ray parallel to the plane -> no useful intersection.
+  (if (>= (abs dy) 1e-6)
+      (let ((tt (/ (- oy) dy)))
+        ;; Reject intersections at or behind the ray origin.
+        (if (> tt 0.0f0)
+            (values tt 0.0f0 1.0f0 0.0f0)
+            (%miss)))
+      (%miss)))
 
 (declaim (inline %plane-occluded-local))
-(defun %plane-occluded-local (ray t-min t-max)
+(defun %plane-occluded-local (ox oy oz dx dy dz t-min t-max)
+  (declare (type single-float ox oy oz dx dy dz) (ignorable ox oy oz dx dy dz))
   (declare (type single-float t-min t-max))
   ;; Plane intersection is already O(1) — a single divide; occlusion just skips
   ;; building the LOCAL-HIT.
-  (with-ray-components (ox oy oz dx dy dz) ray
-    (when (>= (abs dy) 1e-6)
-      (let ((tt (/ (- oy) dy)))
-        (and (> tt t-min) (< tt t-max))))))
+  (when (>= (abs dy) 1e-6)
+    (let ((tt (/ (- oy) dy)))
+      (and (> tt t-min) (< tt t-max)))))
 
 (defun %plane-local-bounds ()
   ;; Unbounded on every axis.  SHAPE never maps these corners (see its bounds

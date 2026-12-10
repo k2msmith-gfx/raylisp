@@ -66,14 +66,17 @@ Compares shapes on their local hits and only lifts the winner up to world space
         (bpx 0.0f0) (bpy 0.0f0) (bpz 0.0f0)
         (bnx 0.0f0) (bny 0.0f0) (bnz 0.0f0))
     (declare (type single-float best-tt bpx bpy bpz bnx bny bnz))
-    (dolist (shape (scene-shapes scene))
-      (multiple-value-bind (tt px py pz nx ny nz) (%shape-hit-local shape ray)
-        (when (and (> tt 0.0f0)
-                   (or (null best-shape) (< tt best-tt)))
-          (setf best-shape shape
-                best-tt tt
-                bpx px bpy py bpz pz
-                bnx nx bny ny bnz nz))))
+    ;; The ray is read from memory once, here, not once per shape.
+    (with-ray-components (ox oy oz dx dy dz) ray
+      (dolist (shape (scene-shapes scene))
+        (multiple-value-bind (tt px py pz nx ny nz)
+            (%shape-hit-local shape ox oy oz dx dy dz)
+          (when (and (> tt 0.0f0)
+                     (or (null best-shape) (< tt best-tt)))
+            (setf best-shape shape
+                  best-tt tt
+                  bpx px bpy py bpz pz
+                  bnx nx bny ny bnz nz)))))
     (if best-shape
         (multiple-value-bind (px py pz nx ny nz)
             (%shape-finish-hit best-shape bpx bpy bpz bnx bny bnz)
@@ -93,6 +96,7 @@ HIT, or NIL on a full miss.  The allocating convenience face of %SCENE-HIT."
   "True when ANY shape in SCENE intersects RAY at a parameter t in
 (T-MIN, T-MAX).  Used for shadow rays: we only care that something blocks the
 light, not which shape, so we stop at the first occluder."
-  (dolist (shape (scene-shapes scene) nil)
-    (when (shape-occluded shape ray t-min t-max)
-      (return t))))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (dolist (shape (scene-shapes scene) nil)
+      (when (%shape-occluded shape ox oy oz dx dy dz t-min t-max)
+        (return t)))))

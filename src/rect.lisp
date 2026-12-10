@@ -25,31 +25,29 @@
 ;; One-sided in the same sense as PLANE: the returned normal is always +Y,
 ;; regardless of which side the ray approaches from.
 (declaim (inline %rect-hit))
-(defun %rect-hit (ray)
+(defun %rect-hit (ox oy oz dx dy dz)
+  (declare (type single-float ox oy oz dx dy dz) (ignorable ox oy oz dx dy dz))
   ;; Scalar kernel — (VALUES TT NX NY NZ), TT <= 0 on a miss (see geometry.lisp).
-  (let* ((o (ray-origin ray))
-         (d (ray-direction ray))
-         (dy (vec3-y d)))
-    ;; Same t as PLANE — the square lives in the same y = 0 plane.
-    (if (>= (abs dy) 1e-6)
-        (let ((tt (/ (- (vec3-y o)) dy)))
-          ;; Hit the infinite plane; keep it only if inside the unit square.
-          (if (and (> tt 0.0f0)
-                   (<= (abs (+ (vec3-x o) (* (vec3-x d) tt))) 1.0f0)
-                   (<= (abs (+ (vec3-z o) (* (vec3-z d) tt))) 1.0f0))
-              (values tt 0.0f0 1.0f0 0.0f0)
-              (%miss)))
-        (%miss))))
+  ;; Same t as PLANE — the square lives in the same y = 0 plane.
+  (if (>= (abs dy) 1e-6)
+      (let ((tt (/ (- oy) dy)))
+        ;; Hit the infinite plane; keep it only if inside the unit square.
+        (if (and (> tt 0.0f0)
+                 (<= (abs (+ ox (* dx tt))) 1.0f0)
+                 (<= (abs (+ oz (* dz tt))) 1.0f0))
+            (values tt 0.0f0 1.0f0 0.0f0)
+            (%miss)))
+      (%miss)))
 
 (declaim (inline %rect-occluded-local))
-(defun %rect-occluded-local (ray t-min t-max)
+(defun %rect-occluded-local (ox oy oz dx dy dz t-min t-max)
+  (declare (type single-float ox oy oz dx dy dz) (ignorable ox oy oz dx dy dz))
   (declare (type single-float t-min t-max))
-  (with-ray-components (ox oy oz dx dy dz) ray
-    (when (>= (abs dy) 1e-6)
-      (let ((tt (/ (- oy) dy)))
-        (and (> tt t-min) (< tt t-max)
-             (<= (abs (+ ox (* dx tt))) 1.0f0)
-             (<= (abs (+ oz (* dz tt))) 1.0f0))))))
+  (when (>= (abs dy) 1e-6)
+    (let ((tt (/ (- oy) dy)))
+      (and (> tt t-min) (< tt t-max)
+           (<= (abs (+ ox (* dx tt))) 1.0f0)
+           (<= (abs (+ oz (* dz tt))) 1.0f0)))))
 
 (defun %rect-local-bounds ()
   (aabb (vec3 -1.0f0 (- +rect-bounds-thickness+) -1.0f0)

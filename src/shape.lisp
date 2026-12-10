@@ -65,26 +65,26 @@ be tested directly rather than placed in a BVH."
   (is-infinite-p (shape-geometry s)))
 
 (declaim (inline %shape-hit-local))
-(defun %shape-hit-local (s ray)
-  "Scalar hit of world-space RAY against shape S, in S's local frame:
-(VALUES TT PX PY PZ NX NY NZ), TT <= 0 on a miss.  Allocates nothing on the
-heap.  The world-space lift is deferred to %SHAPE-FINISH-HIT so a caller
-scanning many shapes only pays for it on the closest one.
+(defun %shape-hit-local (s ox oy oz dx dy dz)
+  "Scalar hit of the world-space ray with origin (OX OY OZ) and direction
+(DX DY DZ) against shape S, in S's local frame: (VALUES TT PX PY PZ NX NY NZ),
+TT <= 0 on a miss.  Allocates nothing.  The world-space lift is deferred to
+%SHAPE-FINISH-HIT so a caller scanning many shapes only pays for it on the
+closest one.
 
-The local-space ray never outlives this call, so it and its endpoints are
-stack-allocated (DYNAMIC-EXTENT); the hit itself leaves as bare floats, which is
-what lets it leave at all without a heap object."
-  (let* ((lfw (shape-local-from-world s))
-         (o   (transform-point lfw (ray-origin ray)))
-         (d   (transform-vector lfw (ray-direction ray)))
-         (local-ray (ray o d)))
-    (declare (dynamic-extent o d local-ray))
-    (multiple-value-bind (tt nx ny nz) (%geometry-hit (shape-geometry s) local-ray)
+The ray comes in as six floats so a caller looping over shapes reads it from
+memory once, and the local ray is never built at all: WITH-TRANSFORMED-RAY hands
+its six components to the kernel in registers."
+  (declare (type single-float ox oy oz dx dy dz))
+  (with-transformed-ray (lox loy loz ldx ldy ldz)
+      ((shape-local-from-world s) ox oy oz dx dy dz)
+    (multiple-value-bind (tt nx ny nz)
+        (%geometry-hit (shape-geometry s) lox loy loz ldx ldy ldz)
       (if (> tt 0.0f0)
           (values tt
-                  (+ (vec3-x o) (* (vec3-x d) tt))
-                  (+ (vec3-y o) (* (vec3-y d) tt))
-                  (+ (vec3-z o) (* (vec3-z d) tt))
+                  (+ lox (* ldx tt))
+                  (+ loy (* ldy tt))
+                  (+ loz (* ldz tt))
                   nx ny nz)
           (values -1.0f0 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0 0.0f0)))))
 
@@ -106,9 +106,11 @@ it builds on the way are stack-allocated."
 (defun shape-hit-local (s ray)
   "The LOCAL-HIT of world-space RAY against shape S (expressed in S's local
 frame), or NIL on a miss.  The allocating convenience face of %SHAPE-HIT-LOCAL."
-  (multiple-value-bind (tt px py pz nx ny nz) (%shape-hit-local s ray)
-    (when (> tt 0.0f0)
-      (local-hit tt (vec3 px py pz) (vec3 nx ny nz)))))
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (multiple-value-bind (tt px py pz nx ny nz)
+        (%shape-hit-local s ox oy oz dx dy dz)
+      (when (> tt 0.0f0)
+        (local-hit tt (vec3 px py pz) (vec3 nx ny nz))))))
 
 (defun shape-finish-hit (s lh)
   "Lift LOCAL-HIT LH (from SHAPE-HIT-LOCAL on S) up to a world-space HIT."
@@ -125,21 +127,24 @@ on a miss."
     (when lh
       (shape-finish-hit s lh))))
 
+(declaim (inline %shape-occluded))
+(defun %shape-occluded (s ox oy oz dx dy dz t-min t-max)
+  "Any-hit query of the world-space ray with origin (OX OY OZ) and direction
+(DX DY DZ) against shape S over the parameter range (T-MIN, T-MAX).  The range
+is in the world ray's parameterization; it passes through to the local query
+unchanged because the transform preserves the t parameter."
+  (declare (type single-float ox oy oz dx dy dz t-min t-max))
+  (with-transformed-ray (lox loy loz ldx ldy ldz)
+      ((shape-local-from-world s) ox oy oz dx dy dz)
+    (%geometry-occluded (shape-geometry s) lox loy loz ldx ldy ldz t-min t-max)))
+
 (declaim (ftype (function (shape ray single-float single-float) boolean)
                 shape-occluded))
 (defun shape-occluded (s ray t-min t-max)
-  "Any-hit query against shape S over the parameter range (T-MIN, T-MAX).
-T-MIN/T-MAX are in the world ray's parameterization; they pass through to the
-local query unchanged because the transform preserves the t parameter.
-
-As in SHAPE-INTERSECT, the local ray is confined to this call, so it and its
-endpoints are stack-allocated."
-  (let* ((lfw (shape-local-from-world s))
-         (o   (transform-point lfw (ray-origin ray)))
-         (d   (transform-vector lfw (ray-direction ray)))
-         (local-ray (ray o d)))
-    (declare (dynamic-extent o d local-ray))
-    (occluded-local (shape-geometry s) local-ray t-min t-max)))
+  "Any-hit query of RAY against shape S over the parameter range (T-MIN, T-MAX).
+The ray-taking face of %SHAPE-OCCLUDED."
+  (with-ray-components (ox oy oz dx dy dz) ray
+    (%shape-occluded s ox oy oz dx dy dz t-min t-max)))
 
 ;;; --- convenience constructors ---------------------------------------------
 ;;; The common "position + uniform scale" placements, so call sites don't have
